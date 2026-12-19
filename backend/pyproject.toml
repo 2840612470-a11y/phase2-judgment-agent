@@ -1,0 +1,19 @@
+[project]
+name = "phase2-judgment-agent"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = ["agno[os,postgres]==3.3.5", "openai", "httpx", "pydantic>=2", "pydantic-settings", "uvicorn"]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "ruff"]
+
+[tool.pytest.ini_options]
+pythonpath = ["app"]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+
+[tool.uv]
+package = false

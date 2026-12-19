@@ -1,0 +1,46 @@
+schema: spec-driven
+
+# Project context (optional)
+# This is shown to AI when creating artifacts.
+# Add your tech stack, conventions, style guides, domain knowledge, etc.
+# Example:
+#   context: |
+#     Tech stack: TypeScript, React, Node.js
+#     We use conventional commits
+#     Domain: e-commerce platform
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+context: |
+    命名约定（适配 openspec CLI 硬限制）：
+
+    Active change 阶段（openspec/changes/<name>/）：
+    - 目录名 MUST 用 kebab-case 英文（例：fix-share-export-loading-state）
+    - 原因：openspec CLI 在 `openspec new change` 中硬编码了 regex
+      ^[a-z][a-z0-9]*(-[a-z0-9]+)*$，中文 / 大写 / 下划线都被拒
+    - 任何试图用中文 active name 都会被 CLI 拒接
+
+    Archive 阶段（openspec/changes/archive/<name>/）：
+    - 目录名 MUST 用 YYYY-MM-DD-原英文变更号，与 backend/opsx/gate.py 一致。
+    - 中文说明写在文档标题中。
+
+    Capability 能力名（openspec/specs/<capability>/）：
+    - MUST 用中文（例：报告多格式导出）
+    - proposal.md 里 Capabilities 部分引用的名称与此一致
+
+    历史隐性约定：
+    - 某些前后端⾏为依赖 docs/architecture/implicit-contracts.md
+    - 修改状态字段、接⼝返回结构、默认值语义时，必须先检查该⽂件
+    - 如果需求触及这些约定，design.md 必须明确影响范围和兼容策略
+rules:
+    design:
+        - 若涉及历史隐性约定，必须写清楚兼容处理⽅式
+    tasks:
+        - 若涉及历史隐性约定，必须包含验证步骤

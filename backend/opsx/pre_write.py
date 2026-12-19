@@ -1,0 +1,98 @@
+"""Claude Code PreToolUse. Exit 2 denies a write, exit 0 retains normal permission checks."""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import gate
+
+ROOT = gate.ROOT
+MODULE = gate.HERE.parent.name
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
+
+
+def check_ready():
+    branch = git('branch', '--show-current')
+    match = re.fullmatch(r'(?:feat|fix|refactor)/(jf-[a-z0-9]+(?:-[a-z0-9]+)*)', branch)
+    gate.require(match, '请先创建独立分支 feat/jf-需求名，并执行 openspec new change jf-需求名')
+    name = match[1]
+    record = gate.HERE / 'records' / (name + '.jsonl')
+    gate.require(record.is_file(), f'{name}: 请从 explore 开始，尚无验证记录')
+    rows = [json.loads(line) for line in record.read_text().splitlines()]
+    stage, pending = gate.replay(rows)
+    gate.require(stage == 'executing-plans' and not pending,
+                 f'{name}: {stage or "已归档"} {"待自评" if pending else "未开放编码"}；修改已验实现须先 reopen')
+    gate.require(rows[0]['actor'] == git('config','user.email').lower(), '需求负责人不一致')
+    git('merge-base','--is-ancestor', rows[-1]['commit'], 'HEAD')
+    gate.require(git('show', 'HEAD:' + record.relative_to(ROOT).as_posix()) == record.read_text().strip(),
+                 '请先单独提交前六阶段记录')
+    change = ROOT / 'openspec/changes' / name
+    plans = [p for p in (ROOT/'docs/superpowers/plans').glob(f'????-??-??-{name}*.md')
+             if re.fullmatch(re.escape(name)+r'(?:-tasks-\d+-\d+)?', p.stem[11:])]
+    specs = list(change.glob('specs/*/spec.md'))
+    gate.require(plans and specs, '缺少计划或规格')
+    for path in plans + specs + [change/(doc+'.md') for doc in ('explore','proposal','design','tasks')]:
+        rel = path.relative_to(ROOT).as_posix()
+        content = git('show','HEAD:'+rel)
+        gate.require(content and (path.name == 'tasks.md' or content == path.read_text().strip()), '产物缺失或未提交: '+rel)
+
+
+def scoped(branch):
+    return branch == 'feature-jianfa-judgment' or branch.startswith(('feat/jf-', 'fix/jf-', 'refactor/jf-'))
+
+
+def check_path(rel, branch):
+    if rel in {'AGENTS.md','CLAUDE.md','backend/AGENTS.md','backend/CLAUDE.md','.claude/settings.json','.gitlab-ci.yml'}:
+        gate.require(not scoped(branch), '禁止业务需求直接修改门禁规则')
+        return
+    if not rel.startswith((MODULE+'/', 'openspec/', 'docs/superpowers/plans/')):
+        if scoped(branch):
+            check_ready()
+        return
+    gate.require(not rel.startswith(MODULE+'/opsx/'), '禁止直接修改门禁和记录')
+    match = re.fullmatch(r'(?:feat|fix|refactor)/(jf-[a-z0-9]+(?:-[a-z0-9]+)*)', branch)
+    gate.require(match, '请从建发基线创建独立需求分支')
+    name = match[1]
+    local = rel
+    if local.startswith('openspec/changes/'):
+        gate.require(re.fullmatch(r'openspec/changes/(?:archive/\d{4}-\d\d-\d\d-)?'+name+r'/(?:.+\.md|\.openspec\.yaml)',local), '仅允许本需求文档')
+    elif local.startswith('openspec/specs/') and local.endswith('/spec.md'):
+        return
+    elif local.startswith('docs/superpowers/plans/'):
+        gate.require(re.fullmatch(r'docs/superpowers/plans/\d{4}-\d\d-\d\d-'+name+r'(?:-tasks-\d+-\d+)?\.md',local), '计划不属于当前需求')
+    else:
+        check_ready()
+
+
+def check(event):
+    data = event['tool_input']
+    cwd = Path(event['cwd']).resolve()
+    if event['tool_name'] == 'Bash':
+        cmd = data['command']
+        # Do not treat shell parsing as a security boundary. Require interactive confirmation.
+        if MODULE in cmd or cwd.is_relative_to(gate.HERE.parent) or git('branch','--show-current').startswith(('feat/jf-', 'fix/jf-', 'refactor/jf-', 'feature-jianfa-judgment')):
+            print(json.dumps({'hookSpecificOutput':{'hookEventName':'PreToolUse','permissionDecision':'ask',
+                'permissionDecisionReason':'研判命令请核对；禁止用 Shell 绕开 OPSX 编辑限制或替本人签字。'}}))
+        return
+    raw = data.get('file_path') or data.get('notebook_path')
+    gate.require(raw, '缺少写入路径')
+    path = cwd / raw
+    branch = git('branch','--show-current')
+    for target in {Path(os.path.abspath(path)), path.resolve()}:
+        if target.is_relative_to(ROOT):
+            check_path(target.relative_to(ROOT).as_posix(),branch)
+        else:
+            gate.require(not scoped(branch), '禁止从建发分支写出仓库')
+
+
+if __name__ == '__main__':
+    try:
+        check(json.load(sys.stdin))
+    except Exception as error:
+        print('OPSX 拒绝写入:', error, file=sys.stderr)
+        sys.exit(2)
