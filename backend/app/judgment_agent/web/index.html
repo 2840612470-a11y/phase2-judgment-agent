@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>研判链路 · PG 联调</title><style>body{max-width:1140px;margin:auto;padding:3vw;background:#f3f6fb;color:#183450;font:15px/1.7 'Microsoft YaHei',sans-serif}h1{font-size:25px}section,article{background:white;padding:16px;border:1px solid #dfe7ef;border-radius:12px;margin:12px 0}button,input,select{font:inherit;padding:7px 10px;margin:4px;border:1px solid #cddbe8;border-radius:7px;background:white;color:inherit}button{cursor:pointer}button:hover,#start,#actions button{background:#155ebd;color:white}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 Consolas,monospace;max-height:60vh;overflow:auto}#grid{display:grid;grid-template-columns: minmax(260px,2fr) minmax(0,3fr);gap:14px}#steps{max-height:65vh;overflow:auto}#steps button{display:block;width:97%;text-align:left}#steps .done{border-left:4px solid #169575}#steps .failed{border-left:4px solid #c64c3a}#steps .active{background:#e4efff;color:#18457b}#summary{font-weight:bold;color:#155b85}small{color:#50667d}@media(max-width:720px){#grid{display:block}#steps{max-height:35vh}}</style></head>
+<body>
+<style>
+body{padding:18px 2vw;max-width:1320px;background:#f4f7fa;color:#183046}h1{margin:3px 0}section{box-shadow:0 3px 12px #1a334509}article{min-width:0}#grid{grid-template-columns:minmax(205px,32%) minmax(0,1fr)}#steps{margin-top:12px;max-height:69vh}#steps button{font-size:14px;padding:10px 8px;border-color:transparent;background:#f6f8fa}#steps .active,#steps button:hover{background:#e0edff;color:#174da4}#steps .done{border-left:3px solid #17836c}#steps .failed{border-left:3px solid #c34939}#tabs button{border:0;margin:0;padding:8px;font-size:14px}#tabs .chosen{color:#154cac;background:#e9f1ff;font-weight:bold}#tabs{margin:12px 0;border-bottom:1px solid #dde6f2;padding-bottom:7px}#detail{overflow:auto;max-height:56vh;overflow-wrap:anywhere}#detail dl{display:grid;grid-template-columns:minmax(90px,26%) 1fr;gap:1px;background:#e7edf3}dt,dd{margin:0;padding:9px;background:white;white-space:pre-wrap;font-size:14px}dt{background:#f6f9fc;color:#42607d}#title{font-size:18px}#meta{color:#53708a;font-size:13px}#summary{padding:9px;background:#eff6ff;border-radius:8px}#steps strong{display:block;padding:8px;color:#617794;font-size:12px}#run_id{width:185px}@media(max-width:580px){#grid{display:block}#steps{max-height:32vh}}@media(min-width:581px){#grid{display:grid}}
+</style>
+<small>AGENTOS　 /　 POSTGRESQL　 /　 试运行</small><h1>玉米供应链 · 研判执行追踪</h1><small>按步骤查看取参、输出与校验。数据仅写入演示宽表和运行草稿，不发布报告。真实模型会产生调用费。</small>
+<section>
+  <label>事件 <input id="event_id" value="EVT-CORN-001"></label>
+  <label>场景
+    <select id="scenario">
+      <option value="default">default</option>
+      <option value="unrelated">unrelated</option>
+      <option value="low_confidence">low_confidence</option>
+    </select>
+  </label>
+  <label>模型<select id="model"><option value="qwen3.6-plus">千问 3.6 Plus · 默认真实模型</option><option value="deepseek-v4-pro">DeepSeek V4 Pro · 真实</option></select></label>
+  <label>模式
+    <select id="mode"><option value="dry-run">试运行</option></select>
+  </label>
+  <label>语言
+    <select id="language"><option value="zh">zh</option><option value="en">en</option></select>
+  </label>
+  <button id="start">启动</button>
+</section>
+<section>
+  <label>run_id <input id="run_id"></label>
+  <button id="load">刷新</button>
+  <div id="summary" role="status">点击启动，执行到下一个等待点。</div><div id="actions"></div>
+  <div id="grid"><article><strong>执行顺序</strong><div id="steps"></div></article><article><strong id="title">节点明细</strong><div id="meta"></div><div id="tabs"></div><div id="detail">选择节点查看输入、输出与工具记录。</div></article></div>
+  <details><summary>运行快照与草稿明细</summary><pre id="output"></pre></details>
+</section>
+<script>
+const $=id=>document.getElementById(id);
+const headers={'Content-Type':'application/json','X-Local-Preview':'dry-run'};
+const path=()=>'/demo/runs/'+encodeURIComponent($('run_id').value.trim());
+async function api(url,body){
+  const r=await fetch(url,{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined});
+  if(!r.ok)throw Error('请求失败 '+r.status+' · 请核对运行编号和服务状态');return r.json();
+}
+async function action(fn){
+  const controls=document.querySelectorAll('button,input,select');controls.forEach(b=>b.disabled=true);
+  $('summary').textContent='正在读取配置并执行，等待后端返回…';
+  try{await fn()}catch(e){$('summary').textContent=e.message}finally{controls.forEach(b=>b.disabled=false)}
+}
+async function load(){if($('run_id').value)render(await api(path()));else throw Error('请先启动一次试运行')}
+let advancing=false, selectedUnit=null, selectedTab='输入';
+async function advance(){
+  if(advancing)return;
+  advancing=true;
+  const url=path();
+  try{
+    for(let i=0;i<32;i++){
+      const batch=await api(url+'/advance?single_batch=true',{});
+      const run=await api(url);
+      if(!batch.processed||run.status!=='running'||i===31){advancing=false;render(run);return}
+      render(run);
+    }
+  }finally{advancing=false}
+}
+$('start').onclick=()=>action(async()=>{
+  const model_code=$('model').value||null;
+  if(model_code&&!confirm('将向阿里云 '+model_code+' 发送样例业务数据并产生模型费用，确认调用？')){ $('summary').textContent='已取消，未调用模型';return; }
+  const data=await api('/demo/runs',{model_code,event_id:$('event_id').value,flow_code:'corn-judgment',scenario:$('scenario').value,mode:'dry-run',language:$('language').value});
+  $('run_id').value=data.run_id;history.replaceState(null,'','?run='+data.run_id);
+  $('steps').replaceChildren();$('actions').replaceChildren();$('detail').textContent='执行中…';$('output').textContent='';await advance();
+});
+$('load').onclick=()=>action(load);
+const initial=new URLSearchParams(location.search).get('run');if(initial){$('run_id').value=initial;action(load)}
+function render(run) {
+  const state = run.state || {};
+  const outputs = state.outputs || {};
+  const jobs = (run.jobs || []).map(j => ({
+    node: j.node_id, unit: j.unit_key, attempts: j.attempts, status: j.status, error: j.error
+  }));
+  const waits = (run.waits || []).map(w => ({node: w.node_id, kind: w.kind, status: w.status}));
+  const used = (run.events || []).filter(e => e.kind === "agent_node").map(e => e.payload);
+  const doc = {
+    run_id: run.run_id,
+    status: run.status,
+    handoff_status: run.handoff_status,
+    mode: run.mode,
+    language: run.language,
+    snapshot_sha256: run.snapshot_sha256,
+    jobs: jobs,
+    waits: waits,
+    candidate: waits.filter(w => w.status === "pending"),
+    branch_reason: outputs,
+    mounted: used.map(u => u.mounted || null),
+    used_tools: used.map(u => u.used_tools || []),
+    readback_diff: state.readback_diff || null,
+    dry_run_diff: run.mode === "dry-run" ? (state.proposed_diff || outputs) : null,
+    error: run.status === "failed" ? jobs.filter(j => j.error) : []
+  };
+  $('output').textContent=JSON.stringify(doc,null,2);
+  const names={start:'读取事件',classify:'事件判别',graph_path:'图谱传导',initial_judge:'走势初判',release_gate:'放行判断',ensure_task:'拟建任务',read_baseline:'读取底数',split_topics:'拆题',plan_assignment:'生成分派计划',analyst_units:'分析与草稿回读',assemble_forms:'表单汇合',cross_review:'交叉研判',check_card:'判断卡核对',finalize_handoff:'交接预览',end_unrelated:'不相关 · 终止'};
+  const statuses={completed:'已完成',waiting:'等待处理',running:'执行中',failed:'失败',cancelled:'已取消',queued:'排队',done:'完成'};
+  $('summary').textContent=[statuses[run.status]||run.status,run.handoff_status==='READY_FOR_REPORT'?'待交接（未发布）':'',`流程 v${run.flow_version}`,`${jobs.length} 个作业`,`${jobs.filter(j=>j.node==='analyst_units'&&j.status==='done').length} 个分析单元完成`].filter(Boolean).join('　/　');
+  $('steps').replaceChildren();$('actions').replaceChildren();
+  if(!jobs.length){$('tabs').replaceChildren();$('title').textContent='节点明细';$('meta').textContent='';$('detail').textContent='暂无作业记录'}
+  function button(target,text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;$(target).append(b);return b}
+  let last, pinned;
+  for(const j of run.jobs){
+    const records=(run.events||[]).filter(e=>e.node_id===j.node_id&&e.unit_key===j.unit_key);
+    const exec=records.findLast(e=>['function_node','agent_node','agent_started'].includes(e.kind))?.payload||{};
+    const write=records.findLast(e=>e.kind==='wide_verified')?.payload;
+    const input=exec.input??j.payload;
+    const views={
+      '输入':input&&Object.keys(input).length?input:'未记录输入，历史运行无法补录',
+      '输出':j.result??exec.output??'暂无输出',
+      '校验':{'执行状态':statuses[j.status]||j.status,'输出契约':exec.validated_contract?`${exec.validated_contract} · 通过`:'无契约校验记录','宽表回读':write?.verified?'与写入值一致':'暂无通过记录','错误':j.error??'无'},
+      '工具与配置':{'执行主体':exec.agent??exec.function??j.node_id,'实际调用':exec.used_tools??'未记录','HTTP 查询参数与返回':exec.http_reads??'无','挂载配置':exec.mounted??'未记录'},
+      '字段变化':write?{'回填顺序':write.seq,'更新列':write.columns,'本次写入值':write.after??'历史未记录','上游节点':write.parents}:'此步骤暂无宽表回读记录'
+    };
+    const title=(names[j.node_id]||j.node_id)+(j.analyst_id?` · ${j.analyst_id} / 题${j.topic_no}`:'');
+    const b=button('steps',title+'　'+(statuses[j.status]||j.status),()=>{
+      document.querySelectorAll('#steps button').forEach(el=>el.classList.toggle('active',el===b));
+      $('title').textContent=title;
+      $('meta').textContent=[j.node_id,`尝试 ${j.attempts} 次`,exec.model,exec.agent_ms!=null?`${exec.agent_ms} ms`:'',exec.total_tokens!=null?`${exec.total_tokens} Token`:''].filter(Boolean).join(' · ');
+      $('tabs').replaceChildren();
+      function show(label){
+        for(const el of $('tabs').children)el.classList.toggle('chosen',el.textContent===label);
+        const data=views[label], panel=$('detail');panel.replaceChildren();panel.scrollTop=0;
+        if(typeof data==='string'){panel.textContent=data;return}
+        const list=document.createElement('dl');panel.append(list);
+        for(const [key,value] of Object.entries(data??{})){
+          const dt=document.createElement('dt'),dd=document.createElement('dd');
+          dt.textContent=key;dd.textContent=typeof value==='object'?JSON.stringify(value,null,2):String(value);list.append(dt,dd);
+        }
+        if(!list.children.length)panel.textContent='空对象';
+      }
+      for(const label of Object.keys(views))button('tabs',label,()=>{selectedUnit=j.job_id;selectedTab=label;show(label)});
+      show(selectedUnit===j.job_id?selectedTab:j.error?'校验':'输入');
+    });b.className=j.status;last=b;
+    b.addEventListener('click',e=>{if(e.isTrusted)selectedUnit=j.job_id});
+    if(j.job_id===selectedUnit)pinned=b;
+  }
+  const failed=document.querySelector('#steps .failed');
+  if(failed)$('summary').textContent+='　/　失败节点：'+failed.textContent.trim();
+  (pinned||failed||last)?.click();
+  if(!advancing&&run.status==='running')button('actions','继续执行',()=>action(advance));
+  for(const w of run.waits.filter(w=>w.status==='pending')){
+    if(w.kind==='report')button('actions','市场、数据分析师报到并继续',()=>action(async()=>{await api(path()+'/reports',{wait_id:w.wait_id,reports:[{agent:'market_analyst',analyst_id:'market_1'},{agent:'data_analyst',analyst_id:'data_1'}]});await advance()}));
+    else for(const decision of ['approve','reject'])button('actions',decision==='approve'?'确认放行':'拒绝',()=>action(async()=>{await api(path()+'/waits/'+w.wait_id+'/decision',{decision});if(decision==='approve')await advance();else await load()}));
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+queue:
+  max_concurrent_units: 4
+  lease_seconds: 30
+  max_attempts: 3
+mcp:
+  endpoint_env: DATA_SEARCH_MCP_ENDPOINT
+  token_env: DATA_SEARCH_MCP_TOKEN
+  timeout_seconds: 60
+business:
+  base_url_env: DEMO_BUSINESS_URL
+  token_env: DEMO_BUSINESS_TOKEN
+  timeout_seconds: 5
+features:
+  allow_real_model: false
+  enable_demo_ui: true
