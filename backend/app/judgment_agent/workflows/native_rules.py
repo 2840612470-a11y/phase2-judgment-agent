@@ -127,7 +127,15 @@ def callbacks(ctx, contracts, *, dispatch=None, approval=None):
     def assemble_forms(step_input):
         values = {name: output(step_input, name) for name in ('ensure_task', 'read_baseline', 'plan_assignment')}
         values['split_topics'] = output(step_input, 'split_topics', 'topic_split')
-        return StepOutput(content=rules.assemble_forms(replace(ctx, outputs={**ctx.outputs, **values}), {}))
+        merged = rules.assemble_forms(replace(ctx, outputs={**ctx.outputs, **values}), {})
+        if dispatch is not None and step_input.get_step_output('analyst_units') is not None:
+            from judgment_agent.core.snapshot import snapshot_digest
+
+            expected = output(step_input, 'analyst_units').get('field_digests')
+            results = merged['form']['analyst_results']
+            if expected is not None and {k: snapshot_digest(v) for k, v in results.items()} != expected:
+                raise RuleFailure('汇合回读与已核验结果不一致')
+        return StepOutput(content=merged)
 
     def needs_revision(step_input):
         return output(step_input, 'check_card', 'card_check')['decision'] == 'revise'

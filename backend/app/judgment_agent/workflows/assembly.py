@@ -77,12 +77,21 @@ def freeze_agents(session, key, *, preview=False, prefix=None):
         return result
 
     agents = {}
+    bindings = []
     for row in rows:
-        role = row['config'].get('agent_id')
-        if not role:
-            continue
+        cfg = row['config']
         contract = graph['contracts'][row['node_code']]
-        version = contract.get('agent_version')
+        if cfg.get('agent_id'):
+            bindings.append((cfg['agent_id'], contract.get('agent_version'), contract))
+        if cfg.get('executor_ref') == 'dispatch_units':
+            pins = contract.get('candidate_versions')
+            if not isinstance(pins, dict) or not pins or contract.get('output_schema') != 'analysis':
+                raise FlowGraphError('缺少候选分析师或分析契约')
+            for role, version in pins.items():
+                if not role or type(version) is not int or version < 1:
+                    raise FlowGraphError('候选分析师版本无效')
+                bindings.append((role, version, contract))
+    for role, version, contract in bindings:
         agent = resource(agent_version, agent_code=role, **({'version': version} if version is not None else {}))
         selected = resource(model, code=agent['model_code'], version=agent['model_version'])
         if not selected['authorized']:
@@ -106,14 +115,32 @@ def freeze_agents(session, key, *, preview=False, prefix=None):
 
 
 def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow_offline_test=False,
-                    rule_context=None, dispatch=None, approval=None, **context):
+                    rule_context=None, dispatch=None, approval=None, receipt_lookup=None, analysis_limit=None, **context):
     from judgment_agent.agents.factory import build_agent
     from judgment_agent.skills.resolver import resolve_skill
     from judgment_agent.validators.contracts import CONTRACTS
 
     if frozen['key'] != key or snapshot_digest(frozen) != digest:
         raise FlowGraphError('运行身份或摘要不符')
+    frozen = deepcopy(frozen)
     agents = []
+    static = set()
+    pending = list(frozen['steps'])
+    while pending:
+        item = pending.pop()
+        if 'agent_id' in item:
+            static.add(item['agent_id'])
+        for slot in ('steps', 'choices', 'else_steps'):
+            pending.extend(item.get(slot, []))
+
+    def create(role):
+        spec = frozen['agents'][role]
+        agent = build_agent(spec, tenant_id=key['tenant_id'], role=role, **context)
+        agent.id = role
+        if spec['schema']:
+            agent.output_schema = CONTRACTS[spec['schema']]
+        return agent
+
     for role, spec in frozen['agents'].items():
         if set(spec['skills']) - set(allowed_skills) or {c['code'] for c in spec['capabilities']} - set(allowed_tools):
             raise PermissionError('未授权资源')
@@ -122,13 +149,12 @@ def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow
                 raise FlowGraphError('Skill 内容已变化')
         if spec['model']['provider'] == 'offline' and not allow_offline_test:
             raise FlowGraphError('真实联调禁止离线模型')
-        agent = build_agent(spec, tenant_id=key['tenant_id'], role=role, **context)
-        agent.id = role
-        if spec['schema']:
-            if spec['schema'] not in CONTRACTS:
-                raise FlowGraphError('未注册输出契约')
-            agent.output_schema = CONTRACTS[spec['schema']]
-        agents.append(agent)
+        if spec['model'].get('authorized') is not True:
+            raise FlowGraphError('模型已撤权')
+        if spec['schema'] and spec['schema'] not in CONTRACTS:
+            raise FlowGraphError('未注册输出契约')
+        if role in static:
+            agents.append(create(role))
     from judgment_agent.workflows.native_rules import bind_review, callbacks
 
     functions = []
@@ -136,6 +162,11 @@ def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow
         if (key['tenant_id'] != 'demo' or key['flow_code'] != 'corn-judgment'
                 or rule_context.tenant_id != key['tenant_id'] or rule_context.run_id != context['run_id']):
             raise FlowGraphError('业务上下文不符')
+        if dispatch is None and 'analyst_units' in frozen['contracts']:
+            from judgment_agent.workflows.native_dispatch import analysis_dispatch
+
+            dispatch = analysis_dispatch(rule_context, frozen['contracts']['analyst_units'], frozen['agents'],
+                                         create, receipt_lookup, analysis_limit, context['user_id'])
         functions = callbacks(rule_context, frozen['contracts'], dispatch=dispatch, approval=approval)
     workflow = assemble_native(frozen, digest, key, Registry(agents=agents, functions=functions))
     return bind_review(workflow, frozen['contracts']) if functions else workflow
