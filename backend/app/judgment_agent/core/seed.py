@@ -22,9 +22,9 @@ from judgment_agent.core.tables import (
     agent_version,
     capability,
     capability_version,
+    model,
     orchestration,
     orchestration_node,
-    model,
 )
 
 __all__ = ["DEMO_TENANT", "SeedResult", "publish_flow", "seed_demo"]
@@ -44,6 +44,13 @@ def _graph_digest(graph: dict) -> str:
 def _insert(session: Session, table, rows: list[dict]) -> tuple[int, int]:
     if not rows:
         return 0, 0
+    purposes = {
+        'model': '模型调用参数及凭证引用', 'agent': '智能体角色标识',
+        'agent_version': '版本化角色指令与能力绑定', 'capability': '可复用能力标识及类型',
+        'capability_version': '版本化能力调用配置', 'orchestration': '研判流程编排版本',
+        'orchestration_node': '研判流程节点配置',
+    }
+    rows = [{'remark': purposes[table.name], **row} for row in rows]
     stmt = insert(table).values(rows).on_conflict_do_nothing().returning(
         *table.primary_key.columns)
     inserted = len(session.execute(stmt).all())
@@ -51,7 +58,7 @@ def _insert(session: Session, table, rows: list[dict]) -> tuple[int, int]:
 
 
 def split_graph(tenant_id, flow_code, version, graph):
-    key = dict(tenant_id=tenant_id, flow_code=flow_code, version=version)
+    key = {"tenant_id": tenant_id, "flow_code": flow_code, "version": version}
     header = dict(key, entry=graph['entry'], edges=graph['edges'], status='published',
                   options={k:v for k,v in graph.items() if k not in ('entry','edges','nodes')},
                   sha256=_graph_digest(graph))
@@ -90,8 +97,8 @@ def seed_demo(session: Session) -> SeedResult:
 def install_demo_http_query(session: Session) -> None:
     """单独为已有的演示租户追加查询能力和判别版本，不改旧快照。"""
     code = 'query_arrivals'
-    cfg = dict(service='business', method='GET', path='/demo/arrivals/{event_id}',
-               parameter='event_id', binding='event_id', description='按事件编号查模拟港区玉米到港量（吨）及环比')
+    cfg = {"service": 'business', "method": 'GET', "path": '/demo/arrivals/{event_id}',
+               "parameter": 'event_id', "binding": 'event_id', "description": '按事件编号查模拟港区玉米到港量（吨）及环比'}
     session.execute(insert(capability).values(tenant_id='demo', code=code, kind='http').on_conflict_do_nothing())
     session.execute(insert(capability_version).values(tenant_id='demo', capability_code=code,
                     version=1, status='published', config=cfg).on_conflict_do_nothing())
@@ -103,7 +110,7 @@ def install_demo_http_query(session: Session) -> None:
     session.execute(insert(agent_version).values(**row).on_conflict_do_nothing())
     from judgment_agent.core.snapshot import build_snapshot
     spec = build_snapshot(session, tenant_id='demo', flow_code='corn-judgment')['agents']['classifier']
-    expected = dict(code=code, kind='http', version=1, config=cfg)
+    expected = {"code": code, "kind": 'http', "version": 1, "config": cfg}
     if spec['version'] != 2 or expected not in spec['capabilities'] or spec['instructions'] != row['instructions']:
         raise ValueError('已存在不同版本，停止安装')
 

@@ -1,11 +1,15 @@
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Column,
+    Computed,
     DateTime,
     ForeignKeyConstraint,
+    Index,
     Integer,
     MetaData,
+    SmallInteger,
     Table,
     Text,
     UniqueConstraint,
@@ -75,8 +79,16 @@ orchestration = Table(
     Column("tenant_id", Text, primary_key=True),
     Column("flow_code", Text, primary_key=True),
     Column("version", Integer, primary_key=True),
-    Column("entry", Text, nullable=False),
-    Column("edges", JSONB, nullable=False),
+    Column('format_version', SmallInteger, nullable=False, server_default=text('1')),
+    Column('flow_name', Text),
+    Column('published_at', DateTime(timezone=True)),
+    Column('entry', Text),
+    Column('edges', JSONB(none_as_null=True)),
+    UniqueConstraint('tenant_id', 'flow_code', 'version', 'format_version', name='uq_flow_format'),
+    CheckConstraint(
+        "(format_version = 1 AND entry IS NOT NULL AND edges IS NOT NULL) OR "
+        "(format_version = 2 AND entry IS NULL AND edges IS NULL AND "
+        "jsonb_typeof(options) = 'object' AND NOT (options ? 'steps'))", name='ck_flow_format'),
     Column("options", JSONB, nullable=False),
     Column("status", Text, nullable=False, server_default=text("'published'")),
     Column("sha256", Text, nullable=False),
@@ -93,10 +105,35 @@ orchestration_node = Table(
     Column('handler_key', Text),
     Column('position', Integer, nullable=False),
     Column('config', JSONB, nullable=False),
-    UniqueConstraint('tenant_id', 'flow_code', 'version', 'position'),
-    ForeignKeyConstraint(['tenant_id', 'flow_code', 'version'],
-                         [orchestration.c.tenant_id, orchestration.c.flow_code, orchestration.c.version]),
+    Column('node_name', Text),
+    Column('parent_code', Text),
+    Column('slot', Text),
+    Column('contract', JSONB),
+    # An omitted slot belongs only to legacy graphs; the FK enforces agreement with the header.
+    Column('format_version', SmallInteger, Computed('CASE WHEN slot IS NULL THEN 1 ELSE 2 END', persisted=True)),
+    ForeignKeyConstraint(['tenant_id', 'flow_code', 'version', 'format_version'],
+                         [orchestration.c.tenant_id, orchestration.c.flow_code, orchestration.c.version,
+                          orchestration.c.format_version], name='fk_node_format'),
+    ForeignKeyConstraint(['tenant_id', 'flow_code', 'version', 'parent_code'],
+                         [f'{SCHEMA}.orchestration_node.{key}' for key in
+                          ('tenant_id', 'flow_code', 'version', 'node_code')],
+                         name='fk_node_parent', deferrable=True, initially='IMMEDIATE'),
+    CheckConstraint(
+        "(slot IS NULL AND parent_code IS NULL) OR (slot IS NOT NULL AND position > 0 "
+        "AND handler_key IS NULL AND node_type IN ('Step','Steps','Condition','Router','Parallel','Loop') "
+        "AND (contract IS NULL OR jsonb_typeof(contract) = 'object') "
+        "AND ((parent_code IS NULL AND slot = 'steps') OR (parent_code IS NOT NULL "
+        "AND parent_code <> node_code AND slot IN ('steps','else_steps','choices'))))",
+        name='ck_node_format'),
+    Index('uq_node_root', 'tenant_id', 'flow_code', 'version', 'position', unique=True,
+          postgresql_where=text('parent_code IS NULL')),
+    Index('uq_node_child', 'tenant_id', 'flow_code', 'version', 'parent_code', 'slot', 'position', unique=True,
+          postgresql_where=text('parent_code IS NOT NULL')),
 )
+
+CONFIG_TABLES = (model, agent, agent_version, capability, capability_version, orchestration, orchestration_node)
+for table in CONFIG_TABLES:
+    table.append_column(Column('remark', Text))
 
 flow_run = Table(
     "flow_run", metadata,
