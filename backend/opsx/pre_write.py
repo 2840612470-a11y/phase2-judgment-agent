@@ -42,19 +42,24 @@ def check_ready():
         gate.require(content and (path.name == 'tasks.md' or content == path.read_text().strip()), '产物缺失或未提交: '+rel)
 
 
+MAINTENANCE_BRANCH = 'feature-jianfa-judgment'
+RULE_FILES = {'AGENTS.md','CLAUDE.md','backend/AGENTS.md','backend/CLAUDE.md','.claude/settings.json','.gitlab-ci.yml'}
+# 门禁实现与规则文档仅允许在维护分支修改；业务分支一律禁止。
 def scoped(branch):
-    return branch == 'feature-jianfa-judgment' or branch.startswith(('feat/jf-', 'fix/jf-', 'refactor/jf-'))
+    return branch == MAINTENANCE_BRANCH or branch.startswith(('feat/jf-', 'fix/jf-', 'refactor/jf-'))
 
 
 def check_path(rel, branch):
-    if rel in {'AGENTS.md','CLAUDE.md','backend/AGENTS.md','backend/CLAUDE.md','.claude/settings.json','.gitlab-ci.yml'}:
-        gate.require(not scoped(branch), '禁止业务需求直接修改门禁规则')
+    if rel.startswith(MODULE+'/opsx/') or rel in RULE_FILES:
+        if rel.startswith(MODULE+'/opsx/records/'):
+            gate.require(False, '记录文件不可手工改动')
+        gate.require(branch == MAINTENANCE_BRANCH, '门禁实现与规则文档仅允许在维护分支 '
+                     + MAINTENANCE_BRANCH + ' 修改')
         return
     if not rel.startswith((MODULE+'/', 'openspec/', 'docs/superpowers/plans/')):
         if scoped(branch):
             check_ready()
         return
-    gate.require(not rel.startswith(MODULE+'/opsx/'), '禁止直接修改门禁和记录')
     match = re.fullmatch(r'(?:feat|fix|refactor)/(jf-[a-z0-9]+(?:-[a-z0-9]+)*)', branch)
     gate.require(match, '请从建发基线创建独立需求分支')
     name = match[1]

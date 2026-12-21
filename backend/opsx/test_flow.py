@@ -15,7 +15,7 @@ import gate
 
 class Flow(unittest.TestCase):
     def test_flow(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             root = Path(tmp).resolve()
             phase = root
             ops = root/'backend/opsx'
@@ -50,6 +50,7 @@ class Flow(unittest.TestCase):
 
         name = 'jf-demo'
         run('git','init','-q','-b','feature-jianfa-judgment')
+        run('git','config','core.autocrlf','false')
         run('git','config','user.email','fixture@example.invalid')
         run('git','config','user.name','Fixture')
         old = root/'backend/app/gateway/demo.py'
@@ -86,7 +87,11 @@ class Flow(unittest.TestCase):
                     write(folder/'tasks.md','- [x] 1. Demonstrate isolation')
                 write(ev,text)
             commit()
-            approval.apply(name,stage,ev.relative_to(root).as_posix(),'验证通过，评审通过，已核对隔离样例','Local',f'fixture-{i}',approval.git('rev-parse','HEAD'))
+            head = approval.git('rev-parse','HEAD')
+            if stage in gate.MANUAL_STAGES:
+                approval.apply(name,stage,ev.relative_to(root).as_posix(),'验证通过，评审通过，已核对隔离样例','Local',f'fixture-{i}',head)
+            else:
+                approval.apply(name,stage,ev.relative_to(root).as_posix(),'自动检查：证据已提交','Local',f'fixture-{i}',head,True)
             commit()
         check_mr.check(base)
         rows = [json.loads(s) for s in (ops/'records/jf-demo.jsonl').read_text().splitlines()]

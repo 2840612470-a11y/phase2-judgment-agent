@@ -16,6 +16,14 @@ from gate import require
 LABEL = {'pass':'验证通过', 'approve':'自评通过', 'fail':'验证失败', 'reject':'自评驳回', 'reopen':'重新打开'}
 
 
+def require_stage_policy(stage, auto):
+    """CLI 入口的阶段策略：本人阶段走 approval.py，自动阶段走 auto_check.py。"""
+    if auto:
+        require(stage not in gate.MANUAL_STAGES, '本人确认阶段不能自动留痕，请使用 approval.py')
+    else:
+        require(stage in gate.MANUAL_STAGES, '自动检查阶段请用 auto_check.py，不要本人弹窗')
+
+
 def interpret(message):
     require(0 < len(message) <= 1600 and message.isprintable(), '请输入单行本人意见，最多1600字')
     text = message.strip().rstrip('。！!')
@@ -82,10 +90,12 @@ def confirm(summary):
         root.destroy()
 
 
-def apply(name, stage, evidence, message, source, request_id, reviewed):
+def apply(name, stage, evidence, message, source, request_id, reviewed, auto=False):
     require(re.fullmatch(r'jf-[a-z0-9]+(?:-[a-z0-9]+)*', name) and stage in gate.STEPS, '需求名或阶段无效')
     require(re.fullmatch(r'[a-zA-Z0-9_.:-]{8,128}',request_id), '缺少有效请求编号')
-    actions = interpret(message)
+    # 阶段策略由 CLI 入口把关：approval.py 仅本人阶段，auto_check.py 仅自动阶段。
+    # apply 作为共享内核不强制阶段，便于复用校验与原子写入逻辑。
+    actions = ['pass', 'approve'] if auto else interpret(message)
     actor = git('config','user.email').lower()
     folder = gate.HERE/'records'
     path = folder/(name+'.jsonl')
@@ -106,19 +116,24 @@ def apply(name, stage, evidence, message, source, request_id, reviewed):
         last = rows[-1]
         require(last.get('artifactHash')==digest and last['evidence']==evidence, '验证后证据变化，请先驳回或重新打开')
         require(not git('diff','--name-only',last['commit'],head,'--','.',':(exclude)'+path.relative_to(gate.ROOT).as_posix()), '验证后产物变化，请重新验证')
-    entries = [dict(changeId=name, stage=stage, action=a, note=message, originalMessage=message,
+    note = '自动检查通过：证据已提交且内容一致' if auto else message
+    entries = [dict(changeId=name, stage=stage, action=a, note=note, originalMessage=message,
                     actor=actor, commit=head, evidence=evidence, artifactHash=digest,
-                    approvalSource=source, requestId=request_id, confirmation='local-dialog',
+                    approvalSource=source, requestId=request_id,
+                    confirmation='auto-check' if auto else 'local-dialog',
                     time=datetime.now(timezone.utc).isoformat()) for a in actions]
     gate.replay(rows+entries)
     summary = f'{branch} · {head[:12]}\n{actor} · {source}\n阶段：{stage}　决定：'+ ' + '.join(LABEL[a] for a in actions)+f'\n证据：{evidence}\nSHA256：{digest}\n\n原话：{message}'
-    require(confirm(summary), '本人取消，未写入')
+    if auto:
+        require(not pending, '该阶段已有待自评记录，请刷新状态')
+    else:
+        require(confirm(summary), '本人取消，未写入')
     if not folder.is_dir():
         folder.mkdir(exist_ok=True)
     lock = Path(git('rev-parse','--absolute-git-dir'))/('opsx-'+name+'.lock')
-    with lock.open('x'):
-        tmp = None
-        try:
+    tmp = None
+    try:
+        with lock.open('x'):
             require(not folder.is_symlink(), '留痕目录发生变化')
             require((path.read_bytes() if path.exists() else b'')==before and not path.is_symlink(), '记录变化，请刷新')
             require(snapshot(name,stage,evidence,actor)==state, '批准期间版本变化，请刷新')
@@ -131,12 +146,12 @@ def apply(name, stage, evidence, message, source, request_id, reviewed):
                 out.flush()
                 os.fsync(out.fileno())
             os.replace(tmp,path)
+    finally:
+        try:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
         finally:
-            try:
-                if tmp is not None:
-                    tmp.unlink(missing_ok=True)
-            finally:
-                lock.unlink()
+            lock.unlink(missing_ok=True)
     print('已留痕',stage,actions,request_id)
 
 
@@ -150,6 +165,7 @@ if __name__=='__main__':
     parser.add_argument('reviewed',help='向本人展示材料时保存的完整 Git 提交哈希')
     args = parser.parse_args()
     try:
+        require_stage_policy(args.stage, False)
         apply(**vars(args), message=sys.stdin.read().removesuffix('\n'))
         gate.main([args.name,'status'])
     except Exception as error:
