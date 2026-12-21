@@ -115,6 +115,33 @@ def install_demo_http_query(session: Session) -> None:
         raise ValueError('已存在不同版本，停止安装')
 
 
+def stage_corn_draft(session, *, version):
+    """Stage only the three-agent pilot. Never change published selection or role versions."""
+    from judgment_agent.core.seed_data import corn_draft_nodes
+    from judgment_agent.core.snapshot import native_definition, snapshot_digest
+
+    key = {'tenant_id': DEMO_TENANT, 'flow_code': FLOW_CODE, 'version': version}
+    roles = session.scalars(select(agent_version.c.agent_code).where(
+        agent_version.c.tenant_id == DEMO_TENANT, agent_version.c.status == 'published'))
+    refs = {'agent_id': set(roles)}
+    rows = corn_draft_nodes()
+    expected = native_definition(key, rows, refs, {})
+    digest = snapshot_digest(expected)
+    with session.begin_nested():
+        stmt = insert(orchestration).values(**key, format_version=2, status='draft', options={},
+            flow_name='玉米事件研判试点', remark='事件判别、影响路径、走势初判；不写业务库', sha256=digest)
+        created = session.scalar(stmt.on_conflict_do_nothing().returning(orchestration.c.version))
+        if created is not None:
+            session.execute(insert(orchestration_node).values([{**key, **row} for row in rows]))
+        header = session.execute(select(orchestration).filter_by(**key).with_for_update()).mappings().one()
+        if header['status'] != 'draft' or header['format_version'] != 2 or header['sha256'] != digest:
+            raise FlowGraphError('版本已占用，禁止覆盖')
+        stored = session.execute(select(orchestration_node).filter_by(**key)).mappings()
+        if native_definition(key, stored, refs, header['options']) != expected:
+            raise FlowGraphError('草稿回读不一致')
+    return digest
+
+
 def publish_native(session, key, records, refs, *, options=None, flow_name=None, remark=None):
     from judgment_agent.core.snapshot import load_native, native_definition, snapshot_digest
 

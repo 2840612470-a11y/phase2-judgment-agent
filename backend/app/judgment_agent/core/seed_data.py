@@ -4,6 +4,27 @@ from judgment_agent.workflows.rules import RULES
 DEMO_TENANT = "demo"
 FLOW_CODE = "corn-judgment"
 
+
+def corn_draft_nodes():
+    def step(code, name, role, position, parent, sources, schema=None):
+        contract = {'sources': sources, 'allowed_fields': []}
+        if schema:
+            contract['output_schema'] = schema
+        return {'node_code': code, 'node_name': name, 'node_type': 'Step',
+                'position': position, 'parent_code': parent, 'slot': 'steps',
+                'config': {'agent_id': role}, 'contract': contract,
+                'remark': f"{name}：读取{'、'.join(sources)}，仅返回结果，不写业务库"}
+
+    return [
+        {'node_code': 'prepare', 'node_name': '并行准备', 'node_type': 'Parallel',
+         'position': 1, 'parent_code': None, 'slot': 'steps', 'config': {}, 'contract': {},
+         'remark': '按事件并行判别相关性与影响路径，汇合后交给初判'},
+        step('classify', '事件相关性判别', 'classifier', 1, 'prepare', ['event'], 'classification'),
+        step('graph_path', '影响路径分析', 'graph_analyst', 2, 'prepare', ['event']),
+        step('initial_judge', '走势初判', 'initial_judge', 2, None,
+             ['event', 'classify', 'graph_path'], 'initial_judge'),
+    ]
+
 CONDITION_NAMES = tuple(CONDITIONS)
 RULE_NAMES = tuple(RULES)
 

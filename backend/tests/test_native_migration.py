@@ -62,6 +62,25 @@ def check_tree(conn):
             conn.execute(orchestration.insert().values(**dict(header, version=3, **changes)))
 
 
+def test_corn_draft(db):
+    from judgment_agent.core.seed import stage_corn_draft
+
+    key = {'tenant_id': DEMO_TENANT, 'flow_code': FLOW_CODE}
+    with db.session_factory.begin() as session:
+        seed_demo(session)
+        old = build_snapshot(session, **key)
+        assert stage_corn_draft(session, version=2) == stage_corn_draft(session, version=2)
+    with db.session_factory.begin() as session:
+        assert build_snapshot(session, **key) == old
+        header = session.execute(select(orchestration).filter_by(**key, version=2)).mappings().one()
+        assert header.status == 'draft' and header.format_version == 2 and header.published_at is None
+        nodes = session.execute(select(orchestration_node).filter_by(**key, version=2)).mappings().all()
+        assert len(nodes) == 4 and all(n['remark'] and n['node_name'] for n in nodes)
+        assert {n['node_code'] for n in nodes if n['parent_code'] == 'prepare'} == {'classify', 'graph_path'}
+        with pytest.raises(ValueError):
+            stage_corn_draft(session, version=1)
+
+
 def test_new_database(db):
     with db.engine.begin() as conn:
         check_tree(conn)
