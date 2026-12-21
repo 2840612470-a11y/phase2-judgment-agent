@@ -115,6 +115,29 @@ def install_demo_http_query(session: Session) -> None:
         raise ValueError('已存在不同版本，停止安装')
 
 
+def publish_native(session, key, records, refs, *, options=None, flow_name=None, remark=None):
+    from judgment_agent.core.snapshot import load_native, native_definition, snapshot_digest
+
+    rows = list(records)
+    fields = ('node_code', 'node_type', 'parent_code', 'slot', 'position', 'config', 'contract', 'node_name', 'remark')
+    for row in rows:
+        if row.keys() - set(fields) - key.keys():
+            raise FlowGraphError(f"{row.get('node_code')} 存在非法节点字段")
+    frozen = native_definition(key, rows, refs, {} if options is None else options)
+    digest = snapshot_digest(frozen)
+    with session.begin_nested():
+        stmt = insert(orchestration).values(**key, format_version=2, options=frozen['options'],
+            sha256=digest, published_at=func.now(), flow_name=flow_name, remark=remark)
+        created = session.scalar(stmt.on_conflict_do_nothing().returning(orchestration.c.version))
+        if created is not None:
+            values = [{**key, **{field: row.get(field) for field in fields}, 'contract': row.get('contract') or {}}
+                      for row in rows]
+            session.execute(insert(orchestration_node).values(values))
+        if load_native(session, key, refs) != frozen:
+            raise FlowGraphError('已发布版本内容冲突')
+    return digest
+
+
 def publish_flow(session: Session, *, tenant_id: str, flow_code: str, graph: dict) -> int:
     agents = set(session.execute(
         select(agent.c.code).where(agent.c.tenant_id == tenant_id)).scalars())

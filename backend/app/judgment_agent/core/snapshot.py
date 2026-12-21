@@ -10,9 +10,9 @@ from judgment_agent.core.tables import (
     agent_version,
     capability,
     capability_version,
+    model,
     orchestration,
     orchestration_node,
-    model,
 )
 
 
@@ -85,6 +85,33 @@ def _resolve_agents(session: Session, tenant_id: str) -> dict:
     return agents
 
 
+def native_definition(key, records, refs, options):
+    from judgment_agent.core.flow_graph import FlowGraphError, native_tree
+
+    if set(key) != {'tenant_id', 'flow_code', 'version'} or type(key['version']) is not int or key['version'] < 1:
+        raise FlowGraphError('流程版本非法')
+    if not all(isinstance(key[k], str) and key[k].strip() for k in ('tenant_id', 'flow_code')):
+        raise FlowGraphError('流程身份非法')
+    if not isinstance(options, dict) or options.keys() - {'description'} or not isinstance(options.get('description', ''), str):
+        raise FlowGraphError('options 参数非法')
+    return {'key': dict(key), 'options': dict(options), **native_tree(key, records, refs)}
+
+
+def load_native(session, key, refs):
+    from judgment_agent.core.flow_graph import FlowGraphError
+
+    if set(key) != {'tenant_id', 'flow_code', 'version'}:
+        raise FlowGraphError('流程身份缺失')
+    header = session.execute(select(orchestration).filter_by(**key, format_version=2, status='published')).mappings().one_or_none()
+    if header is None:
+        raise FlowGraphError('原生流程版本不存在')
+    rows = session.execute(select(orchestration_node).filter_by(**key)).mappings()
+    frozen = native_definition(key, rows, refs, header['options'])
+    if snapshot_digest(frozen) != header['sha256']:
+        raise FlowGraphError('原生编排摘要不符')
+    return frozen
+
+
 def build_snapshot(session: Session, *, tenant_id: str, flow_code: str,
                    flow_version: int | None = None) -> dict:
     stmt = select(orchestration).where(
@@ -98,6 +125,8 @@ def build_snapshot(session: Session, *, tenant_id: str, flow_code: str,
         raise ConfigError(
             f"流程不存在: tenant={tenant_id} flow={flow_code} version={flow_version}")
 
+    if row['format_version'] != 1:
+        raise ConfigError('原生编排禁止进入旧节点执行链')
     n = orchestration_node.c
     records = session.execute(select(orchestration_node).where(
         n.tenant_id == tenant_id, n.flow_code == flow_code, n.version == row['version']
