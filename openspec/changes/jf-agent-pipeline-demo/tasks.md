@@ -1,54 +1,61 @@
-# jf-agent-pipeline-demo｜任务清单
+# jf-agent-pipeline-demo｜Agno 原生基座实施任务
 
-说明：按 `design.md` 的模块与决策拆分，每项完成后有可运行的测试或校验命令；所有新测试位于 `backend/tests/test_*.py`，先红后绿。
+依据：已批 design 8d6e0f6（D1–D14）与 specs 四份规格。每项括号中为主责角色和验收编号；实施时先写失败用例，再实现并保留命令、结果及脱敏证据。存量功能先回归，不重复建设。勾选表示在正式工程验证通过，不以原型结果替代。
 
-## 1. 配置与数据库地基
+依赖：1 → 2、3、4；4 的投递依赖 1，执行依赖 2；2–4 → 5 → 6。7 可按接口并行，8 汇总验收。平台负责 Python 与本地模拟服务；业务方负责真实 Java 规则、权限、事务和量纲确认。首版 Python 3.13、Agno 3.3.5、单副本。
 
-- [ ] 1.1 新增 `backend/config/application.yaml` 与 `core/config.py`：分组（app/database/queue/mcp/business/resources/logging/features）、pydantic 类型校验、`JUDGMENT_*` 环境覆盖、`env:NAME` 凭证引用解析，缺项直接报错
-- [ ] 1.2 新增 `core/tables.py` 与 `core/db.py`：schema `phase2` 六张配置表（model、agent、agent_version、capability、capability_version、flow_definition）与 flow_run、flow_job、flow_wait、run_event、dry_draft 运行表，建库初始化函数
-- [ ] 1.3 实现 `core/flow_graph.py:validate_flow_graph`：节点类型与引用、同租户、入口、可达性、终点、多入边必须 `join: "all"`、条件/规则名必须已注册、拒绝环与重复边
-- [ ] 1.4 实现 `core/seed.py:seed_demo` 与 `publish_flow`：模型、Agent 版本、能力、流程 v1 的合成种子；重复导入不重复写、不覆盖已发布行；发布新版本生成递增版本号
-- [ ] 1.5 实现 `core/snapshot.py:build_snapshot` 与 `snapshot_digest`：按租户解析最新已发布或指定版本流程并冻结模型/Agent/Skill/能力快照；跨租户、缺失模型、非法图在调用前抛 `ConfigError`
+## 1. 配置与迁移（D1–D3）
 
-## 2. Skill 与工具装配
+- [ ] 1.1（平台后端｜CFG-01）复核环境配置、类型和凭证引用。部署文件不决定业务版本；缺项拒绝启动，快照与日志无明文密钥。
+- [ ] 1.2（数据库负责人｜CFG-04）增量迁移 orchestration 和 orchestration_node：格式 1 保留旧图，格式 2 禁用旧入口、边与 handler_key；复合父键、非空槽位、正序号和根/非根局部唯一索引生效。七张配置表增加 remark，重复初始化保留人工说明，备注不改变执行摘要。
+- [ ] 1.3（平台后端｜CFG-04）校验 Step、Steps、Condition、Router、Parallel、Loop 的父级、槽位、顺序、引用与契约。跨版本父节点、孤环、重复位置、非法参数及未注册函数在发布前拒绝；不同父级可复用序号。
+- [ ] 1.4（平台后端｜CFG-01、CFG-04）导入原生步骤树和版本化资源，重复导入不改发布行。受理时一致性读取并冻结规则、编排、动态候选角色及全部资源内容或不可变引用与摘要。新版本仅影响新运行，旧摘要不改，原版缺失或不符阻断。
 
-- [ ] 2.1 实现 `skills/resolver.py:resolve_skill` 与演示 Skill 文件 `skills/judgment-demo/SKILL.md`、`skills/corn-analysis-demo/SKILL.md`：只接受相对目录键，解析根为包内 `skills/` 不依赖 cwd，拒绝绝对路径、`..`、符号链接逃逸、缺失文件、未授权资源
-- [ ] 2.2 实现 `tools/registry.py:TOOL_BUILDERS` 与本地工具：`calculator`（受限子集）、`indicator_search`、`indicator_query`（离线合成 C51=2380 元/吨并标 `SYNTHETIC`）；未知注册名在装配前拒绝
-- [ ] 2.3 实现 `demo/local_mcp_server/` 本地测试 MCP 服务（25 个测试工具）与 `tools/mcp_client.py:McpClient`：Streamable HTTP JSON-RPC、initialize(2025-03-26)/initialized/tools/list/tools/call、60 秒超时、Bearer 来自环境引用、超时/认证/业务错误分类且不泄露头与密钥
-- [ ] 2.4 实现 `tools/authz.py:intersect_tools` 与 `require_tool_allowed`：25 项发现 / 23 项白名单夹具下分别报告 `missing_in_service` 与 `unauthorized_discovered`；市场角色与数据角色只得到各自交集；调用前复核，撤销后拒绝
-- [ ] 2.5 实现 `models/registry.py:build_model` 与 `models/offline.py:OfflineModel`：默认离线模型不联网、不读密钥；真实模型仅当 `features.allow_real_model=true` 且模型已授权且调用者获授权时可用，端点只来自环境变量
+## 2. 原生装配与授权（D3、D4、D7–D9）
 
-## 3. 智能体装配与校验
+- [ ] 2.1（平台后端｜CFG-02、CFG-04）回调按受控 component_id 定位快照，复核租户并用运行独享 Registry、Workflow.from_dict 与原生构造器还原步骤树，显式绑定会话库。验证 Agent、Team、函数与子流程的合法绑定；不执行配置中的代码。
+- [ ] 2.2（平台后端｜CFG-02）分离能力、绑定位置和契约。同一查询分别作为函数 Step 与授权 Tool，验证签名、输入映射和返回类型；必需输入缺失不推理。HTTP、模型、MCP、审核与作业分别限时，拒绝无效 Step 顶层 timeout。
+- [ ] 2.3（平台后端｜CFG-06、CFG-02）按角色绑定版本化 Prompt、模型、Skill、工具与输出 Schema。更换工作目录仍能加载；空授权、绝对路径、目录穿越、链接逃逸、资源缺失或撤权均拒绝。
+- [ ] 2.4（工具接入负责人｜CFG-03）隔离租户与用户，测试 MCP 初始化、通知、发现和调用；25 个工具与 23 项白名单夹具分别列出缺失和未授权项。角色仅见交集，恢复和调用前复核，认证、超时及服务错误可区分。
+- [ ] 2.5（平台后端｜CFG-05）验证 Java 侧 03 提取至已建档事件、平台 04–08 版本化接入。区分空数组、多事件和调用失败；08 只剥合法外层围栏，严格校验顺序、数量、来源、枚举和置信度，异常不放行。事件理解不代替走势初判。
 
-- [ ] 3.1 实现 `agents/factory.py:build_agent`：仅 AGENT 节点按快照创建 Agno `Agent`，绑定已解析 Skill 与 `registry ∩ 授权` 工具；配置不得提供任意命令/代码；记录挂载信息
-- [ ] 3.2 实现 `validators/contracts.py:validate_node_output` 与 `validators/mapping.py:check_write_fields`：严格 Pydantic 契约（extra=forbid, strict）、字段白名单与类型校验
-- [ ] 3.3 实现 `observability/redact.py:redact` 与 `observability/events.py:emit_event`：掩码 Authorization/api_key/token/secret/password/cookie，字符串截断为前 32 字节+长度，事件写 `run_event`，不记录模型内部推理原文
+## 3. 业务服务与字段契约（D4、D10、D11）
 
-## 4. 业务服务与回填
+- [ ] 3.1（业务接口负责人｜BIZ-01）以独立本地进程模拟 Java，凭证确定租户与角色。固定操作枚举读取事件九字段、任务底数和预览；非法对象、越权、任意 SQL 或地址被拒。未放行不建任务，放行按租户、事件和业务版本幂等创建。
+- [ ] 3.2（业务方｜BIZ-01）核对 C51 编码、来源、时点和单位。已批规格 2380 元/吨与种子到港量 2380 吨冲突，确认前阻断该样例签收；若修改规格先重开，合成数据不得标为实时。
+- [ ] 3.3（平台后端｜BIZ-02）事件判别与任务分析共用严格输出校验及授权映射。仅对目标对象、版本和单元允许的字段发起写请求，非法结构、来源或任一非法字段整次拒绝。
+- [ ] 3.4（业务接口负责人｜BIZ-02）事务保存字段与回执；幂等键包含租户、对象类型与编号、业务版本、单元及操作，不含运行号或重试次数。同键同值复用，异值 409；提供独立回执查询和 GET 回读，核对身份、版本、单元与值，不以回显代替。
+- [ ] 3.5（平台后端｜BIZ-03）dry-run 无任务也能预览，复用授权校验，按租户及运行隔离草稿。断言建任务及业务写请求均为零、回读未变、拟写差异可查。
 
-- [ ] 4.1 实现 `demo/business_service/` 骨架、初始化脚本、鉴权与只读接口：独立进程只绑 127.0.0.1:18090、令牌映射 `(tenant, user, roles)`、租户不接受请求体指定、`READ_EVENT`、`READ_BASELINE`（任务与事件预览两种入口）、`READ_FORM` 八组字段、`CREATE_TASK` 按 `(tenant, event_id, business_version)` 幂等、禁用正式发布接口
-- [ ] 4.2 实现 `WRITE_ANALYSIS`：同事务校验身份/租户、任务版本、单元归属、字段白名单与类型；`write_receipt` 同键同值返回原回执且只写一次、同键异值 409、部分非法整次拒绝且不产生成功回执
-- [ ] 4.3 实现 `tools/business_http.py:BusinessHttpClient`：只发固定操作枚举与字段白名单，不接受表名/列名/SQL；写入成功后必须 `READ_FORM` 独立回读一致，回读缺失/异值/超时判失败，不把请求回显当成功
-- [ ] 4.4 实现 `runtime/dryrun.py:DryRunSink`：拟写状态按 `(tenant_id, run_id)` 隔离写入 `dry_draft`；保留相同权限与字段校验；业务写请求计数为零；与其他运行不可见；输出拟写差异
+## 4. 作业受理与恢复（D3、D5）
 
-## 5. 流程执行引擎
+- [ ] 4.1（平台后端｜CFG-01、FLOW-03）AgentOS 接口验证身份、事件归属和版本。同租户同请求同内容返回原 run_id，异内容 409；独立 session_id。提交运行快照与待投递状态后，以稳定作业号 enqueue_job；投递未知先对账，仅确认不存在才补投。
+- [ ] 4.2（平台后端｜FLOW-03）接入 Durable Queue、QueueWorker 的启动、领取、续租、超时和停机。按作业启动 arun 或恢复 acontinue_run，区分暂停、取消、完成、失败与重试。新链禁用 advance_run、NodeExecutor 和节点级 JobQueue；普通步骤及分支不另建作业。
+- [ ] 4.3（平台后端｜FLOW-03、BIZ-02）flow_run 按 unit_key 记录计划、待写结果、摘要、回执与尝试。版本条件更新冲突后重读合并，拒绝过期执行代次；并发完成不覆盖同级结果，不跨外呼持有行锁。
+- [ ] 4.4（平台后端｜FLOW-03、BIZ-02）推理前查回执并独立回读，已确认跳过；确认未提交先复用待写值，无可用结果才受控重算并记录。回执未知、冲突或读回不一致阻断，不承诺任意故障下模型只调用一次。
 
-- [ ] 5.1 实现 `workflows/conditions.py:CONDITIONS` 与 `workflows/rules.py:RULES`：`related`、`confidence_gte`、`confidence_lt`、`decision` 与 `release_decision`、`ensure_task`、`read_baseline`、`build_assignment_plan`、`assemble_forms`、`finalize_handoff` 等确定性函数，不使用表达式求值
-- [ ] 5.2 实现 `runtime/executor.py:NodeExecutor`：AGENT 调 Agno Agent 并校验输出，FUNCTION 调注册规则，HUMAN 只创建等待点；节点输出非法或异常即失败，阻断必需后继
-- [ ] 5.3 实现 `runtime/queue.py:JobQueue`：入队去重（`(run_id, unit_key)` 唯一）、并发上限默认 4 的 `FOR UPDATE SKIP LOCKED` 领取、attempts 计数、30 秒租约、确定性幂等键哈希、状态条件更新与重复通知幂等
-- [ ] 5.4 实现 `runtime/engine.py:start_run`/`advance_run`/`on_job_done`：按快照推进节点、条件分支、并行 `join: "all"`、`fan_out: "units"` 动态分派；不相关提前结束且迟到结果不触发后继；`joined_at IS NULL` 条件更新保证只汇合一次；必需单元失败禁止出卡
-- [ ] 5.5 实现 `runtime/waits.py:submit_decision` 与 `runtime/dispatch.py:register_reports`：等待点持久化不占 Worker；重启后按原快照恢复；重复决定 no-op、冲突/越权决定不改状态；无人报到保持等待，报到后按分配计划派发且不重做底数与拆题
-- [ ] 5.6 实现 `runtime/recovery.py`（租约过期重领、`rerun_failed_units` 只重排失败单元且沿用幂等键）与 `runtime/worker.py`（`--once` 单步执行，便于模拟提交后确认前退出与重启）
+## 5. 放行与人工等待（D4–D6）
 
-## 6. 演示入口与追踪
+- [ ] 5.1（流程负责人｜FLOW-01）用 Parallel 并行判别与图谱传导，Condition 不相关显式停止，迟到结果不建任务。相关且证据齐备才执行走势初判；按初判取规则依据，Router 三态分流，未知值报错。验证 95 分自动通过、40 分转人工和规则拒绝。
+- [ ] 5.2（流程负责人｜FLOW-01、UI-03）仅需人工时触发顶层 HumanReview，持久化等待点并释放额度。存储失败、超时或未同意时建任务及后续推理均为零；拒审取消。重启后校验租户、角色、原运行、会话、等待点与版本；重复同意不重放副作用，冲突拒绝。
+- [ ] 5.3（平台后端｜FLOW-01、FLOW-03）按原要求提交 continue_job，失败按原决定对账。续跑额度耗尽显示失败，仅授权后对原作业 requeue_job，记录操作者、原因和次数，拒绝并发重复恢复。
 
-- [ ] 6.1 实现 `auth/context.py` 与 `api/routes.py`，并在 `main.py` 挂载路由：`POST /demo/runs`（事件、流程版本、模型、场景、语言、执行/dry-run）、`GET /demo/runs/{run_id}`、`POST /demo/runs/{run_id}/waits/{wait_id}/decision`、`POST /demo/runs/{run_id}/reports`；按租户过滤、跨租户 404 不泄露、只读用户恢复 403 并记审计；保留 AgentOS 与库存 Workflow
-- [ ] 6.2 实现 `web/index.html` 本地演示页：按 `run_id` 展示实际节点状态、候选下一步、分支依据、并行单元（题号/分析师/单元号/尝试次数/耗时/汇合进度）、挂载与实际使用的模型/Skill/工具/MCP、脱敏输入输出、回读差异与拟写差异、错误与受阻后继；状态全部来自后端接口，不用定时动画推进
+## 6. 动态分析与交接（D5、D6、D10）
 
-## 7. 回归与约定核验
+- [ ] 6.1（流程负责人｜FLOW-02、BIZ-01）复核放行后建任务、校验底数、拆题和报到。无人或缺题暂停，恢复不重做底数和拆题；按任务版本、题号和分析师冻结计划。
+- [ ] 6.2（平台后端｜FLOW-02、FLOW-03）仅给待执行单元装配动态 Parallel，每批最多 4 个，单副本跨运行共享 4 个分析推理许可。验证不同人数、乱序、重复通知与失败重入，成功同级保留，必需结果全部通过才去重汇合一次。
+- [ ] 6.3（流程负责人｜FLOW-02、BIZ-02）八组表单核对一致后交叉研判、出卡和有限修订复核。缺项、冲突或最新复核不通过禁止交接；通过只交接 READY_FOR_REPORT，不正式发布。
 
-- [ ] 7.1 场景 A 主链端到端测试 `backend/tests/test_pipeline_main_chain.py`：判别与图谱并行汇合、95 放行、建任务/取底数/拆题/报到、动态并行分析、八组表单回读一致、交叉出卡/核对/定稿交接，且 `handoff_status` 不是发布
-- [ ] 7.2 场景 B/C 测试：重复种子与发布新版本后新运行用新版本、在途/恢复沿用旧快照；越权租户/工具/Skill 路径/字段被拦截；不相关提前结束、置信度 40 人工等待与拒审取消、无人报到暂停后恢复不重跑上游、dry-run 业务写为 0 且回读不变
-- [ ] 7.3 场景 D 测试：并发上限 4 与 100 个排队任务终态齐备；第 12 个独立单元业务提交后、队列确认前退出，重启等待租约过期只重试该单元，12 份结果可独立回读且只汇合一次；并发/乱序重复通知不重复汇合
-- [ ] 7.4 隐性约定回归（`docs/architecture/implicit-contracts.md`）：completed 不显示为已发布、缺失/异常数据不进入草稿步骤、关键节点异常为 fail、拒审为 cancel、无正式发布接口、全部数据来自本地合成库的用例断言
-- [ ] 7.5 移除 `demo/business_service/` 后核心包仍可导入并可跑通不依赖该目录的测试；运行 `uv run --frozen ruff check app tests` 与 `uv run --frozen pytest` 全量通过，记录实际命令与结果
+## 7. 追踪入口与页面（D9、D12、D13）
+
+- [ ] 7.1（接口负责人｜UI-01、UI-03）保留库存示例；本地入口支持发起、查询、审核、报到和恢复。限制事件、流程、模型、场景、语言、模式及外呼地址。跨租户查询 404、只读用户操作 403；日志不含凭证和内部推理，错误标明节点、来源与受阻后继。
+- [ ] 7.2（前端负责人｜UI-02、UI-03）左侧展示真实步骤状态，右侧展示脱敏输入输出、校验、版本、挂载与实际调用、回执及实写或拟写差异。刷新可恢复原等待点；区分候选与已执行、作业尝试与模型调用、跳过原因、题号、分析师、耗时及汇合进度。
+- [ ] 7.3（前端负责人｜UI-01、UI-02）对照中英文及不同模式的独立运行号。构造框架 completed 但仅 12/13 回执场景，页面列明缺失单元，不能显示已交接或已发布。
+
+## 8. 联合验收与回退（D5、D9、D13、D14）
+
+- [ ] 8.1（测试负责人｜FLOW-03、UI-02）隔离 PostgreSQL 多进程实测：冻结配置 → Worker → Router → 人审暂停 → 重启同意 → 13 单元并行；第 12 份提交后、第 13 个开始前强退。租约失效后按额度授权恢复，核实前 12 份只补第 13 个。无工具单次推理样例断言分析模型入口 13 次、独立可读结果 13 份、汇合 1 次。
+- [ ] 8.2（测试负责人｜FLOW-03）隔离提交 100 个独立作业，作业并发峰值不超过 4、积压可查、终态齐备；另测跨运行模型峰值不超过 4，存储异常不可误报完成。
+- [ ] 8.3（联调负责人｜UI-01、CFG-03、BIZ-02）授权真实联调默认 qwen3.6-plus，可选 deepseek-v4-pro。记录 run_id、实际 Function Calling、HTTP 写入与独立 GET 证据；无权限、缺密钥或失败不回落离线。隔离模型、本地模拟服务、真实 Java 与远程 MCP/智汇/联网分列结果，未授权标未验证。
+- [ ] 8.4（数据库负责人｜CFG-04、FLOW-03）隔离演练迁移、切换和回退。旧快照与在途作业保持原执行归属，禁止双引擎推进同一运行，回退不删历史。91 联调库不运行清库测试，环境切换另行授权。
+- [ ] 8.5（测试负责人｜UI-03、FLOW-02）回归隐性约定及不依赖演示服务目录的核心导入。在 backend 按 D14 运行锁定依赖的 Ruff、pytest 和场景回归；记录命令、通过/跳过/失败、运行号及阻塞项。仓库根执行 openspec validate jf-agent-pipeline-demo --strict。
