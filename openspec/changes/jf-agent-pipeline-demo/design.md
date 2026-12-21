@@ -64,9 +64,9 @@
 
 ### D3 受理、冻结和授权（CFG-01、02、03、06）
 
-1. 入口验证身份、事件归属和请求号。相同租户同请求号同内容返回原 run_id，异内容 409。先获取不可变业务规则版本，再用一致性读解析已发布配置和动态候选资源闭包。快照包含流程、模型、Prompt、规则、Skill 内容摘要、能力版本和契约，仅引用密钥。不可验证版本即拒绝。
+1. 入口验证身份、事件归属和请求号。相同租户同请求号同内容返回原 run_id，异内容 409。仅当可信上下文不足时回调 Java 核验，仍无法验证则拒绝。先获取不可变业务规则版本，再用一致性读解析已发布配置和动态候选资源闭包。快照包含流程、模型、Prompt、规则、Skill 内容摘要、能力版本和契约，仅引用密钥。不可验证版本即拒绝。
 2. `flow_run` 保存快照与摘要、运行归属、会话和投递状态。事务提交后用稳定 run_id 作为原生作业 ID，独立 session_id 隔离运行。投递结果未知先按原 ID 查询，确定不存在才补投；故障未明保持待核对，不另建队列。
-3. Worker 按受控 component_id 定位运行快照，核对租户与摘要，使用运行独享 Registry 重建原生组件。显式绑定 Workflow 会话库，不能假设反序列化函数的 db 参数已完成绑定。每次访问复核实时权限，撤权即拒绝；业务取参不重新返回模型或 Prompt。
+3. Worker 领取原作业后调用 `resolve_component(component_type, component_id, scope=...)`（scope 可选）。项目回调按服务端分配的 component_id 映射到唯一运行快照，不依赖框架额外传入业务 run_id，核对租户与摘要，使用运行独享 Registry 重建原生组件。显式绑定 Workflow 会话库，不能假设反序列化函数的 db 参数已完成绑定。回调返回实例后，Worker 调用 `arun` 或 `acontinue_run`。续跑领取的是作业和续跑参数，不是会话内容；Workflow 从已绑定的存储加载原会话并核对等待点。每次访问复核实时权限，撤权即拒绝；业务取参不重新返回模型或 Prompt。
 
 ### D4 原生执行与调用契约（CFG-02、05；FLOW-01）
 
@@ -174,21 +174,55 @@ Agno PostgreSQL 存储负责 Job、租约、会话及暂停恢复。`phase2.flow
 ## 架构图
 
 ```mermaid
+%%{init: {"theme":"base","themeVariables":{"fontSize":"22px","fontFamily":"Microsoft YaHei, sans-serif","lineColor":"#526985","edgeLabelBackground":"#ffffff"},"flowchart":{"curve":"basis","nodeSpacing":48,"rankSpacing":62,"wrappingWidth":470}}}%%
 flowchart TB
-  J[Java 业务服务] -->|经 AgentOS 受理、冻结并入队| P[(PG 智能体配置库)]
-  Q <-->|启动或恢复与状态| W[Workflow 原生步骤与控制流]
-  Q[QueueWorker 队列执行器] <-->|领取、续租与确认| P
-  W <-->|配置快照与会话| P
-  W <-->|智能体步骤| A[Agent 模型与工具]
-  W <-->|确定性步骤| C[业务适配器]
-  A <-->|按需工具| C
-  C <-->|授权 HTTP| J
-  J <-->|事务与回执| B[(PG 业务库)]
-  A <-->|推理| M[模型网关]
-  C <-->|工具协议| X[MCP 与指标服务]
+  classDef core fill:#eaf3ff,stroke:#487dbe,color:#173e71,stroke-width:2px
+  classDef service fill:#e7f7f0,stroke:#399378,color:#155f4e
+  classDef data fill:#f2f5f9,stroke:#8194ab,color:#334963
+  classDef source fill:#f5f1ff,stroke:#9582c1,color:#493d79
+  T["<b>触发来源</b><br/><small>定时任务 · 业务事件 · 人工操作</small>"]:::source
+  J["<b>Java 业务服务</b><br/><small>业务规则 · 数据权限 · 事务与回执</small>"]:::service
+  subgraph BASE["<b>Agno 智能体基座</b><br/><small>AgentOS 服务入口</small>"]
+    direction TB
+    Q["<b>任务队列</b><br/><small>Durable Queue · QueueWorker</small>"]:::core
+    W["<b>Workflow</b><br/><small>动态装配 · 流程编排 · 执行控制</small>"]:::core
+    A["<b>Agent</b><br/><small>单智能体执行 · 多智能体 Team＊协作</small>"]:::core
+    F["<b>Native Steps</b><br/><small>原生步骤与控制：函数、条件、路由、并行、循环与人审</small>"]:::core
+    Q -->|触发装配，启动或恢复| W
+    W -.->|返回实例，执行后返回状态| Q
+    W -->|Step 调用 Agent 或 Team| A
+    A -.->|返回结论与依据| W
+    W -->|执行函数或控制步骤| F
+    F -.->|返回步骤结果或分支状态| W
+  end
+  B[("<b>PG 业务库</b><br/><small>业务对象 · 规则版本 · 字段数据 · 回执</small>")]:::data
+  P[("<b>PG 智能体配置库</b><br/><small>编排与资源配置 · 快照 · 作业 · 会话</small>")]:::data
+  X["<b>外部能力</b><br/><small>模型服务 · MCP · 联网检索 · 以 Tools 封装的插件</small>"]:::service
+  T -->|发起业务请求| J
+  J -.->|受理状态| T
+  J -->|经接口提交事件或审核决定| Q
+  Q -.->|运行编号与受理状态| J
+  J -->|查询或事务写入| B
+  B -.->|数据与回执| J
+  Q -->|接口冻结并投递 · Worker 领取与确认| P
+  P -.->|作业与租约状态| Q
+  W -->|装配回调读快照 · 运行实例读写会话| P
+  P -.->|编排、资源与运行上下文| W
+  A -->|模型推理或工具请求| X
+  X -.->|推理结果或工具数据| A
+  T ~~~ X
+  B ~~~ P
+  P ~~~ X
+  style BASE fill:#fffaf0,stroke:#cc942d,stroke-width:2px,color:#775117
 ```
 
-业务适配器负责通用能力接入，即协议与权限适配，不是新的执行器。AgentOS 入口与队列存储在图中简写，Java 不直接调用 Worker。
+**两条路径都回到 Workflow。** 例如，函数 Step 取参 → Workflow → Agent 判别 → Workflow → Condition 判断 → Workflow 按选中路径继续。两块表示不同职责，不是两个独立引擎，也不表示默认并行。Step 既能绑定函数，也能绑定 Agent 或 Team；回指箭头表示交还结果，只有配置 Loop 才按循环条件重复执行。
+
+**任务队列是一组职责，不是新增服务。** 同一列合并展示平台提交接口、Durable Queue 和 QueueWorker。标注「接口」的箭头表示提交方，标注「Worker」的箭头表示后台执行方。
+
+**装配发生在执行前。** 入口校验身份、冻结配置，保存运行记录后投递工作流作业。QueueWorker 领取作业，项目代码通过组件解析回调读取快照，用 Registry 解析可信引用，创建 Agent 并绑定 Step，再启动或恢复 Workflow。Java 不直接调用 Worker；普通步骤和并行分支不单独入队。
+
+Native Steps 是原生步骤与控制的展示分组。函数 Step 和 Agent 工具按各自契约访问 Java 或外部服务，协议适配不形成独立执行层。
 
 ## Risks / Trade-offs
 
