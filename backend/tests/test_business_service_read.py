@@ -1,26 +1,16 @@
-import os
-
 import pytest
 from demo.business_service.app import create_app
-from demo.business_service.store import init_db, seed_business
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 
 
 @pytest.fixture
-def client(monkeypatch):
-    dsn = os.environ.get("JUDGMENT_TEST_DSN")
-    if not dsn:
-        pytest.skip("需要 JUDGMENT_TEST_DSN 隔离测试库")
-    engine = create_engine(dsn)
-    init_db(engine)
-    seed_business(engine)
+def client(monkeypatch, business_engine):
+    engine = business_engine
     monkeypatch.setenv(
         "DEMO_BUSINESS_TOKENS",
         '{"tok-demo": {"tenant_id": "demo", "user_id": "svc", "roles": ["business"]}}')
     with TestClient(create_app(engine)) as c:
         yield c
-    engine.dispose()
 
 
 H = {"Authorization": "Bearer tok-demo"}

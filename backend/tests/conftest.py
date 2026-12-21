@@ -6,7 +6,27 @@ import pytest
 from judgment_agent.core.config import load_config
 from judgment_agent.core.db import create_db, create_schema
 from judgment_agent.core.tables import metadata
-from sqlalchemy import create_engine
+from sqlalchemy import event
+from sqlalchemy.engine import make_url
+
+
+def check_test_url(url):
+    if (url.drivername != "postgresql+psycopg" or url.host != "127.0.0.1"
+            or not url.port or url.query or url.username != "judgment_test"
+            or url.database != "judgment_test"
+            or any(os.getenv(k) for k in ("PGHOSTADDR", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"))):
+        raise ValueError("仅允许显式端口的本机 judgment_test 专库和同名账号，禁止连接覆盖")
+
+
+def check_test_connection(conn):
+    url = conn.engine.url
+    check_test_url(url)
+    identity = conn.exec_driver_sql(
+        "SELECT host(inet_server_addr()), inet_server_port(), current_database(), "
+        "current_user, session_user, current_setting('judgment.test_scope', true)"
+    ).one()
+    if tuple(identity) != (url.host, url.port, url.database, url.username, url.username, "isolated"):
+        raise ValueError("实际连接不符或缺少 judgment.test_scope=isolated 隔离标记")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -18,18 +38,31 @@ def _db():
     dsn = os.environ.get("JUDGMENT_TEST_DSN")
     if not dsn:
         pytest.skip("需要 JUDGMENT_TEST_DSN 隔离测试库")
-    os.environ["JUDGMENT_DATABASE_DSN"] = dsn
-    db = create_db(load_config())
-    create_schema(db)
-    yield db
-    db.engine.dispose()
+    target = make_url(dsn)
+    check_test_url(target)
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("JUDGMENT_DATABASE_DSN", dsn)
+        db = create_db(load_config())
+        try:
+            if db.engine.url != target:
+                raise ValueError("应用连接与隔离测试库不一致")
+            event.listen(db.engine, "begin", check_test_connection)
+            create_schema(db)
+            yield db
+        finally:
+            db.engine.dispose()
+
+
+def _clear_tables(engine, tables):
+    with engine.begin() as conn:
+        check_test_connection(conn)
+        names = ", ".join(conn.dialect.identifier_preparer.format_table(t) for t in tables.sorted_tables)
+        conn.exec_driver_sql(f"TRUNCATE TABLE {names} RESTRICT")
 
 
 @pytest.fixture
 def db(_db):
-    with _db.engine.begin() as conn:
-        for table in reversed(list(metadata.sorted_tables)):
-            conn.exec_driver_sql(f"TRUNCATE TABLE {table.schema}.{table.name} CASCADE")
+    _clear_tables(_db.engine, metadata)
     yield _db
 
 
@@ -39,14 +72,11 @@ def business_engine(_db):
     from demo.business_service.store import metadata as business_metadata
     from demo.business_service.store import seed_business
 
-    engine = create_engine(os.environ["JUDGMENT_TEST_DSN"], pool_pre_ping=True)
+    engine = _db.engine
     init_business_db(engine)
-    with engine.begin() as conn:
-        for table in reversed(list(business_metadata.sorted_tables)):
-            conn.exec_driver_sql(f"TRUNCATE TABLE {table.schema}.{table.name} CASCADE")
+    _clear_tables(engine, business_metadata)
     seed_business(engine)
     yield engine
-    engine.dispose()
 
 
 @pytest.fixture
