@@ -1,4 +1,6 @@
-# 配置驱动研判基座联调演示 实施计划
+# 历史计划（已废止，禁止执行）｜配置驱动研判基座联调演示
+
+> 本文件仅保留旧版实现依据。以下任务、命令与代码均不适用于本轮迁移。唯一有效计划为 [2026-12-21 Agno 原生基座实施计划](./2026-12-21-jf-agent-pipeline-demo.md)。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
