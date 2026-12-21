@@ -60,7 +60,10 @@ def freeze_agents(session, key, *, preview=False, prefix=None):
             for slot in ('steps', 'choices', 'else_steps'):
                 pending.extend(item.get(slot, []))
         rows = [row for row in rows if row['node_code'] in codes]
-    graph = native_tree(key, rows, {'agent_id': refs['agent_id']})
+    from judgment_agent.workflows.native_rules import REFS
+
+    trusted = REFS if tenant == 'demo' and key['flow_code'] == 'corn-judgment' else {}
+    graph = native_tree(key, rows, {'agent_id': refs['agent_id'], **trusted})
 
     def resource(table, **fields):
         stmt = select(table).filter_by(tenant_id=tenant, **fields)
@@ -102,7 +105,8 @@ def freeze_agents(session, key, *, preview=False, prefix=None):
     return {'key': dict(key), 'options': {}, 'agents': agents, 'preview': preview, **graph}
 
 
-def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow_offline_test=False, **context):
+def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow_offline_test=False,
+                    rule_context=None, dispatch=None, approval=None, **context):
     from judgment_agent.agents.factory import build_agent
     from judgment_agent.skills.resolver import resolve_skill
     from judgment_agent.validators.contracts import CONTRACTS
@@ -125,4 +129,13 @@ def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow
                 raise FlowGraphError('未注册输出契约')
             agent.output_schema = CONTRACTS[spec['schema']]
         agents.append(agent)
-    return assemble_native(frozen, digest, key, Registry(agents=agents))
+    from judgment_agent.workflows.native_rules import bind_review, callbacks
+
+    functions = []
+    if rule_context is not None:
+        if (key['tenant_id'] != 'demo' or key['flow_code'] != 'corn-judgment'
+                or rule_context.tenant_id != key['tenant_id'] or rule_context.run_id != context['run_id']):
+            raise FlowGraphError('业务上下文不符')
+        functions = callbacks(rule_context, frozen['contracts'], dispatch=dispatch, approval=approval)
+    workflow = assemble_native(frozen, digest, key, Registry(agents=agents, functions=functions))
+    return bind_review(workflow, frozen['contracts']) if functions else workflow
