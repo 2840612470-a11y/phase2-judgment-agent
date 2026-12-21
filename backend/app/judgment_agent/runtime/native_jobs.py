@@ -230,6 +230,13 @@ def pilot():
         worker.wake()
         return {'run_id':rid}
 
+    @app.get('/runs')
+    def recent():
+        with db.session_factory() as session:
+            stmt = select(flow_run.c.run_id, flow_run.c.created_at).filter_by(
+                tenant_id='demo', user_id='ops', mode=MODE, flow_code=KEY['flow_code'], flow_version=3)
+            return [dict(x) for x in session.execute(stmt.order_by(flow_run.c.created_at.desc()).limit(30)).mappings()]
+
     @app.get('/runs/{rid}')
     def detail(rid: str):
         with db.session_factory() as session:
@@ -240,7 +247,18 @@ def pilot():
         status = job.get('status','pending')
         if status == 'completed' and row.status != 'verified':
             status = 'failed'
-        return {'run_id':rid, 'status':status, 'attempt':job.get('attempt'), 'input':row.snapshot['event'],
-                'trace':row.state['trace'], 'agents':{k:describe_mounts(v) for k,v in row.snapshot['definition']['agents'].items()}}
+        from agno.db.base import SessionType
+
+        from judgment_agent.runtime.native_view import run_view, safe
+
+        if snapshot_digest(row.snapshot) != row.snapshot_sha256:
+            raise HTTPException(409, '快照校验失败')
+        session_data = store.get_session('pilot-' + rid, session_type=SessionType.WORKFLOW,
+                                         user_id='ops', deserialize=False) or {}
+        native = next((r for r in session_data.get('runs') or [] if r.get('run_id') == rid), {})
+        frozen = row.snapshot['definition']
+        return {'run_id': rid, 'status': status, 'attempt': job.get('attempt'), 'input': safe(row.snapshot['event']),
+                'trace': safe(row.state['trace']), 'agents': {k: describe_mounts(v) for k, v in frozen['agents'].items()},
+                **run_view(frozen, native)}
 
     return app

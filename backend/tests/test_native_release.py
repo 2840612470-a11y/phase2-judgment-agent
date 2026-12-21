@@ -76,4 +76,7 @@ def test_closed_gate():
         fn['ensure_task'](inputs(human_confirm={'decision': 'needs_human'}))
     with pytest.raises(RuleFailure):
         fn['finalize_handoff'](inputs(check_card={'decision': 'revise'}))
-    assert fn['finalize_handoff'](inputs(check_card={'decision': 'pass'})).content['published'] is False
+    with pytest.raises(RuleFailure):
+        fn['finalize_handoff'](inputs(check_card={'decision': 'pass'}))
+    data = inputs(check_card={'decision': 'pass'}, cross_review={'summary': 'test'})
+    assert fn['finalize_handoff'](data).content['published'] is False

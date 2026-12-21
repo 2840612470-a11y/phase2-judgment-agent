@@ -33,6 +33,14 @@ def review_needed(step_output):
 
 
 def bind_review(workflow, contracts):
+    def protect(steps):
+        for item in steps:
+            if hasattr(item, 'executor'):
+                item.human_review = HumanReview(on_error='fail')
+            for slot in ('steps', 'else_steps'):
+                protect(getattr(item, slot, None) or [])
+
+    protect(workflow.steps)
     for step in workflow.steps:
         if step.name == 'human_confirm':
             policy = contracts[step.name]
@@ -40,7 +48,7 @@ def bind_review(workflow, contracts):
                     or policy.get('on_timeout') != 'cancel' or policy.get('require_approved') is not True):
                 raise RuleFailure('审核契约不符')
             step.human_review = HumanReview(requires_output_review=review_needed,
-                                            on_reject='cancel', on_timeout='cancel')
+                                            on_reject='cancel', on_timeout='cancel', on_error='fail')
     return workflow
 
 
@@ -132,7 +140,13 @@ def callbacks(ctx, contracts, *, dispatch=None, approval=None):
     def finalize_handoff(step_input):
         name = 'recheck_card' if needs_revision(step_input) else 'check_card'
         card = output(step_input, name, 'card_check')
-        return StepOutput(content=rules.finalize_handoff(replace(ctx, outputs={name: card}), {}))
+        result = rules.finalize_handoff(replace(ctx, outputs={name: card}), {})
+        source = 'revise_card' if name == 'recheck_card' else 'cross_review'
+        judgment = output(step_input, source)
+        if not judgment or (isinstance(judgment, str) and not judgment.strip()):
+            raise RuleFailure('缺少有效研判内容')
+        result['judgment'] = judgment
+        return StepOutput(content=result)
 
     return [is_related, release_decision, select_release, record_decision, stop_rejected, end_unrelated,
             review_gate, ensure_task, read_baseline, collect_reports, build_assignment_plan,
