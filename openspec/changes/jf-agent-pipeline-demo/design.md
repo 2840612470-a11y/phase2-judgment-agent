@@ -2,14 +2,9 @@
 
 ## Context
 
-本仓库 `backend/app/judgment_agent/` 目前只有两个入口：
+2026-12-21｜设计修订 v2，依据规格提交 `302c90e`。本文是目标，不是迁移完成报告。Python 3.13、Agno 3.3.5、AgentOS/FastAPI、Pydantic 2、PostgreSQL、SQLAlchemy、psycopg、httpx，沿用锁定依赖。首版单副本，100 个独立作业为积压测试，不代表生产吞吐或时延承诺。
 
-- `main.py` 用 `AgentOS(name="Judgment Demo", workflows=[workflow], telemetry=False)` 挂载库存 Workflow；
-- `demo.py` 用 Agno 3.3.5 的 `Agent`、`DeepSeek`、`LocalSkills`、`CalculatorTools` 演示单 Agent。
-
-`backend/pyproject.toml` 锁定 `agno[os,postgres]==3.3.5`、`httpx`、`pydantic>=2`、`pydantic-settings`、`uvicorn`，Python `>=3.13,<3.14`；`backend/uv.lock` 已含 `fastapi 0.168.3`、`sqlalchemy 2.1.10`、`psycopg 3.3.10`、`psycopg-binary`、`pyyaml 6.0.5`、`pytest-asyncio 1.5.0`，**本期不新增三方包**。`backend/config/`、`backend/evaluations/` 目前只有 `.gitkeep`；`demo/` 目录尚不存在；`backend/app/judgment_agent/` 下 `core/ models/ agents/ skills/ tools/ validators/ runtime/ workflows/ observability/ auth/` 均为空包（仅 `__init__.py`）。
-
-本次实现范围以 `explore.md` v1.3、`proposal.md` 与 4 份 `specs/*/spec.md` 为准：在 `judgment_agent` 现有分层内扩展配置驱动的研判基座，新增独立 `demo/business_service/`，保留 `inventory` Workflow 与 `demo.py` 行为不变。
+基线研判链仍使用 `advance_run → flow_job → NodeExecutor`，已有模拟业务服务、分栏页面与库存示例。目标只建设配置、装配和企业适配，研判是验收流程；不将旧引擎包进 Workflow。以下 D1–D14 分别落实 CFG、FLOW、BIZ 和 UI 规格。
 
 ### 规模与固定数字（取自规格/探索，不是估算）
 
@@ -17,21 +12,21 @@
 | --- | --- | --- |
 | 持久队列并发上限 | 4 | FLOW-03 |
 | 积压验证任务数 | 100 | FLOW-03 |
-| 独立分析单元数（崩溃场景） | 12（第 12 个提交后、队列确认前退出） | FLOW-03、场景 D |
+| 独立分析单元数（崩溃场景） | 13（提交第 12 个后、第 13 个启动前退出） | FLOW-03、场景 D |
 | 表单分组 | 8 组（评价允许空列表，但不能缺组） | BIZ-02 |
 | MCP 工具发现/白名单 | 25 项发现 / 23 项白名单 | CFG-03、explore v1.3 |
 | MCP 超时 | 60 秒 | explore v1.3 |
 | 置信度阈值 | 80（样例 95 放行、40 等待人工） | FLOW-01 |
-| 模型超时 | 60 秒（沿用 `demo.py`） | `demo.py:26` |
-| 演示事件与数据 | `EVT-CORN-001`，C51=2380 元/吨，到港量环比 -12% | explore v1.3、BIZ-01 |
+| 模型超时 | 60 秒（仅旧示例基线，非联调默认值） | `demo.py:26` |
+| 演示事件与数据 | `EVT-CORN-001`，到港量环比 -12%；C51 单位冲突见未决项 | explore v1.3、BIZ-01 |
 
 ## Goals / Non-Goals
 
 **Goals:**
 
-- 由 PostgreSQL 中的版本化配置决定流程下一步、角色 Agent 的模型/Skill/工具及取数与回填；改合法流程边不改 Python。
+- 由 PostgreSQL 中的版本化配置决定流程下一步、角色 Agent 的模型/Skill/工具及取数与回填；调整合法嵌套结构不改 Python。
 - 主链可复现：事件 → 判别/图谱并行 → 初判 → 放行 → 建任务 → 取底数 → 拆题 → 报到 → 动态并行分析 → 八组表单回读一致 → 交叉出卡/核对/修改 → 定稿交接（不做报告生成与正式发布）。
-- 场景 B/C/D 可验证：配置切换与隔离、分支与人工等待/试运行、故障与第 12 单元恢复。
+- 场景 B/C/D 可验证：配置切换与隔离、分支与人工等待/试运行、第 12 份提交后故障与第 13 单元补执行。
 - 所有运行状态可从后端按 `run_id` 还原，页面与接口不展示密钥或内部推理。
 
 **Non-Goals:**
@@ -39,82 +34,83 @@
 - 不替代 Java 业务服务的权限、事务、正式发布；不接真实业务库。
 - 不建设生产配置后台、分布式抢占、多租户鉴权平台（UAP）、自主多 Agent Team 协作。
 - 不引入 DeerFlow、Redis、Langfuse、pgvector；不改 `inventory` 示例与 `demo.py` 的默认行为。
-- 不在本变更内做真实 `data-search-mcp` / 付费模型 / 客户接口联调（需另行授权）。
+- 不在未授权环境外呼。授权模型联调与离线回归分开；客户 MCP 与业务接口单独授权。
 
 ## Decisions
 
 ### D1 两层配置：部署文件管环境参数，数据库管版本化定义
 
 - **部署文件**：`backend/config/application.yaml`，分组：`app`、`database`、`queue`、`mcp`、`business`、`resources`、`logging`、`features`。`core/config.py` 用 pydantic-settings 加载并做类型校验，支持 `JUDGMENT_*` 环境变量覆盖；凭证只写引用名（如 `DEEPSEEK_API_KEY`、`DATA_SEARCH_MCP_TOKEN`），由 `resolve_secret_ref("env:NAME")` 在调用时读环境，缺失即报错，不落库、不进日志。
-- **数据库配置表**（schema `phase2`）：沿用基线五张表 `model`、`agent`、`agent_version`、`capability`、`capability_version`，新增 `flow_definition(tenant_id, flow_code, version, graph JSONB, status, sha256, created_at)`，主键 `(tenant_id, flow_code, version)`。**不建 `model_credential` 表**，凭证引用直接存 `model.credential_ref`（`env:NAME` 或 `NULL`）。
-- **版本状态**：`status ∈ {draft, published, archived}`；`published` 行不可修改，`core/seed.py` 只做 `INSERT ... ON CONFLICT DO NOTHING`。
-- **备选**：全放 YAML 文件（无法按租户版本化、切版本要重启改文件）——不采用；引入配置中心——超出演示范围——不采用。
+- `phase2` 七表：`model` 管模型版本和凭证引用，`agent / agent_version` 管角色及模型、Prompt、Skill、工具、Hooks 默认绑定，`capability / capability_version` 管复用能力、协议、参数与授权上限。以下双表只管流程；不增明文凭证表。七表增加 `remark text NULL`，种子写中文用途，不覆盖人工说明，不进提示词、执行参数或执行摘要。
 
-### D2 流程定义是受限 JSONB 图，条件只允许注册名
+### D2 编排双表：只描述原生步骤树（CFG-01、04）
 
-- 图结构：`{"entry": "<node_id>", "nodes": [...], "edges": [...]}`。
-  - 节点：`{"id", "type": "AGENT|FUNCTION|HUMAN", "agent"? , "function"?, "params"?, "join"?: "all", "fan_out"?: "units"}`。
-  - 边：`{"from", "to", "condition"?: {"name": "<注册名>", "params": {...}}}`。
-- 条件名只在 `workflows/conditions.py:CONDITIONS`（`related`、`confidence_gte`、`confidence_lt`、`decision`）里查找；规则名只在 `workflows/rules.py:RULES` 里查找。**禁止 `eval`/`exec`/任意 Python/任意 SQL**，未知名字在发布前校验失败。
-- `core/flow_graph.py:validate_flow_graph(graph, *, known_agents, known_functions, known_conditions)` 校验：节点类型、引用存在且属于同租户、入口存在、至少一个终点、所有节点从入口可达且可到达某终点、多入边节点必须声明 `join: "all"`、重复节点/边、环（拒绝）。
-- **备选**：把流程写成 Python 代码——改流程要改代码，违背范围——不采用；允许表达式字符串——注入风险——不采用。
+| 表 | 键与目标字段 | 约束 |
+|---|---|---|
+| orchestration | 主键 tenant_id / flow_code / version；format_version smallint、flow_name text、options jsonb、status、sha256、created_at、published_at timestamptz、remark | 格式 1 保留原 entry/edges；格式 2 两列为空，options 仅含白名单 Workflow 参数、输入契约引用，不得重复存 steps |
+| orchestration_node | 上述三键 + node_code；node_name text、node_type text、parent_code text、slot text、position integer、config jsonb、contract jsonb、remark | 复合外键指向主表及同租户同版本的父节点。根 parent_code 为空，slot=steps；子节点按父级、槽位、位置唯一 |
 
-### D3 运行启动时冻结快照；权限不冻结、调用前实时复核
+`node_code` 是稳定技术名，映射原生 name，普通 Step 同时固定 step_id；中文 node_name 只展示。结构取 Step、Steps、Condition、Router、Parallel、Loop。Step 无孩子；Condition 接 steps/else_steps，Router 接 choices，其余容器接 steps。多步路由选项用 Steps 分组。position 只决定同槽列表顺序，不串行化 Parallel。禁止空根、孤儿、环、跨版本父级、空必选分支、无上限循环和递归子流程。
 
-- `core/snapshot.py:build_snapshot(session, *, tenant_id, flow_code, flow_version=None)` 解析并校验：流程定义（版本缺省取该租户该流程最新 `published`）、每个 AGENT 节点的 `agent_version`、模型（`model` 表同租户）、Skill 资源与能力版本。任何跨租户引用、缺失模型、不可达终点、未定义汇合目标都抛出 `ConfigError`，**在调用模型或业务写接口之前拒绝**，不回退到其他租户默认值。
-- 快照存入 `flow_run.snapshot JSONB` 与 `snapshot_sha256`；`flow_run` 记录 `flow_code/flow_version/tenant_id/mode/status/event_id/language/state JSONB`。运行、等待恢复、重试只读快照。
-- **不冻结权限**：工具调用、人工恢复、查询接口每次用当前租户/用户授权复核；快照不能恢复已撤销的权限（CFG-03）。
-- **备选**：每次节点都读最新配置（在途运行会漂移）——不采用；权限也冻结（撤销不生效）——不采用。
+| node_code | node_type | parent_code | slot | position | config 示例 |
+|---|---|---|---|---:|---|
+| prepare | Parallel | NULL | steps | 1 | `{}` |
+| classify | Step | prepare | steps | 1 | `{"agent_id":"classifier"}` |
+| graph_path | Step | prepare | steps | 2 | `{"agent_id":"graph_analyst"}` |
 
-### D4 统一执行器按节点类型分派，Agno 只负责 AGENT 节点
+示例为局部结构。config 不嵌入子列表；按结构允许 `agent_id`、`team_id`、`executor_ref`、`evaluator`、`selector`、`end_condition` 等，Step 执行对象必须唯一。contract 保存输入来源、输出 Schema 引用、字段映射和授权上限，不传给原生构造器。资源编码在本次快照中唯一解析到具体版本；多版本同名必须使用不同别名。旧 handler_key 仅供格式 1。
 
-- `runtime/executor.py:NodeExecutor.execute_agent_node(node, payload)`：用 `agents/factory.py:build_agent(spec, ...)` 创建 Agno `Agent`（模型来自快照、Skill 走可信根解析、工具走注册表∩授权）。
-- `execute_function_node(node, payload)`：调用 `workflows/rules.py:RULES[function]`，纯确定性函数，不调模型。
-- `HUMAN` 节点不调模型也不占 Worker：落 `flow_wait` 行后返回；由恢复接口推进。
-- 所有节点输出由 `validators/contracts.py` 的严格 Pydantic 模型校验（`extra="forbid", strict=True`）；失败即进入失败状态，关键结果缺失或格式错误不得进入草稿/后继。
-- `main.py` 保留 `AgentOS(...).get_app()` 挂载方式，追加 FastAPI 路由（`api/routes.py`）。**不把固定编排说成 Team 自主委派**。
-- **备选**：用 Agno `Workflow`/`Team` 重写主链——不满足持久等待、动态分派、单元级重试与汇合语义——不采用。
+发布前先做字段白名单、受信引用、签名、数据来源及可见性校验，分支输入不得依赖未执行路径。按槽位重建原生字典，用 `Workflow.from_dict(..., registry=..., strict=True)` 试装；不能无损反序列化的可信回调或子流程用原生构造器显式绑定，禁止动态执行源码。严格模式不能代替字段检查（Step.timeout 会被忽略）。对排序后的执行结构、参数、契约及引用规范化计算 sha256；在短事务中锁定草稿，复核摘要，整版发布，禁止覆盖旧版。
 
-### D5 持久队列、租约与单元级恢复基于 PostgreSQL
+### D3 受理、冻结和授权（CFG-01、02、03、06）
 
-- 运行表（schema `phase2`）：`flow_run`、`flow_job`、`flow_wait`、`run_event`、`dry_draft`。
-- `flow_job` 关键列：`job_id`、`run_id`、`node_id`、`unit_key`、`topic_no`、`analyst_id`、`task_version`、`status ∈ {queued, running, done, failed}`、`attempts`、`max_attempts`、`idempotency_key`、`payload JSONB`、`result JSONB`、`error JSONB`、`leased_until`。唯一约束 `(run_id, unit_key)` 保证同一逻辑单元只入队一次。
-- `idempotency_key = sha256(f"{tenant_id}|{task_version}|{unit_key}|WRITE_ANALYSIS")`：重试、崩溃恢复、重跑都不改键。
-- 领取：`runtime/queue.py:JobQueue.claim()` 在事务内先数当前 `status='running' AND leased_until > now()` 的作业数，额度 = `queue.max_concurrent_units - 活跃数`；用 `SELECT ... ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 额度` 领取，置 `running`、`attempts+1`、`leased_until = now() + lease_seconds`（默认 30 秒）。并发上限默认 4。
-- 完成：`complete(job_id, result)` 用 `status='running'` 条件更新防重复；重复通知（`status='done'`）直接幂等返回。失败：`attempts >= max_attempts`（默认 3）→ `failed`，否则回到 `queued` 等租约/下次领取。
-- 崩溃恢复：Worker 在第 12 个单元业务提交后、队列确认前退出 → 租约过期后该作业被重新领取，用同一幂等键重发 `WRITE_ANALYSIS`，业务服务返回原回执；`recovery.py:rerun_failed_units(run_id)` 只重排 `failed` 单元（同幂等键，attempts 归零）。
-- **备选**：Redis/Celery/RQ——不在锁定依赖内——不采用；进程内队列——重启丢任务，不满足 FLOW-03——不采用。
+1. 入口验证身份、事件归属和请求号。相同租户同请求号同内容返回原 run_id，异内容 409。先获取不可变业务规则版本，再用一致性读解析已发布配置和动态候选资源闭包。快照包含流程、模型、Prompt、规则、Skill 内容摘要、能力版本和契约，仅引用密钥。不可验证版本即拒绝。
+2. `flow_run` 保存快照与摘要、运行归属、会话和投递状态。事务提交后用稳定 run_id 作为原生作业 ID，独立 session_id 隔离运行。投递结果未知先按原 ID 查询，确定不存在才补投；故障未明保持待核对，不另建队列。
+3. Worker 按受控 component_id 定位运行快照，核对租户与摘要，使用运行独享 Registry 重建原生组件。显式绑定 Workflow 会话库，不能假设反序列化函数的 db 参数已完成绑定。每次访问复核实时权限，撤权即拒绝；业务取参不重新返回模型或 Prompt。
 
-### D6 动态分派、汇合只触发一次、人工等待
+### D4 原生执行与调用契约（CFG-02、05；FLOW-01）
 
-- 逻辑单元 `unit_key = f"{task_version}:{topic_no}:{analyst_id}"`；`fan_out: "units"` 的 AGENT 节点按 `build_assignment_plan` 输出的 `units` 逐个建 `flow_job`，单元里的 `agent` 必须是快照内已授权的 agent code。
-- 汇合：节点完成后 `engine.advance_run` 在 `SELECT ... FOR UPDATE` 锁定 `flow_run` 后，用 `flow_run.state` 的 `completed/fired_edges` 推进；`joined_at` 条件更新（`WHERE joined_at IS NULL`）保证汇合只发生一次；重复/乱序通知由 `(run_id, unit_key)` 与状态条件去重。
-- 不相关提前结束：`classify` 的 `related=false` 边指向终点 `end_unrelated`，`advance_run` 将运行置终态后不再调度新节点，迟到的图谱结果不得触发建任务。
-- 无人报到：`collect_reports` 为 `HUMAN` 等待点（`kind="report"`），无报到时保持 `waiting`，不是空集合汇合；`dispatch.py:register_reports` 收到报到后生成并保存分配计划再派发，不重做底数与拆题。
-- 人工决定幂等：`waits.py:submit_decision` 校验租户/角色/阶段；重复同一决定为 no-op；冲突决定或越权决定不得改变状态并记录审计事件。
-- **备选**：固定分析师名单——违反“不预设固定人数”——不采用。
+`QueueWorker → Workflow.arun / acontinue_run → Step`。模型自主选择只读 Tools；函数 Step 执行必需查询、提交和独立回读。相同 HTTP 能力可在不同入口绑定，但分别适配 StepInput/StepOutput、工具参数或布尔 evaluator。Hooks 做生命周期检查，普通返回 False 不能阻断；检查异常也不代替事务。结构化输出优先使用 Agent.output_schema，严格校验类型、范围、来源和字段权限后才能写入。
+
+业务服务组织 01–03，03 空数组与调用失败分开；按事件编号、品种和版本建档，来源只作追溯，不作唯一键。08 作为事件理解候选按版本加载，校验数组顺序、条数和来源；仅剥离完整外层 JSON 围栏。相关性结论、置信度、相关性理由分别映射 related、confidence、reason，扩展字段独立保留。04 分类另取，不把 08 当走势初判。模型和 Prompt 不能选择授权或后继。
+
+### D5 持久作业和恢复（FLOW-03、BIZ-02、UI-02）
+
+Agno PostgreSQL 存储负责 Job、租约、会话及暂停恢复。`phase2.flow_run` 存业务关联，`flow_wait` 仅承载业务等待与决定，`run_event` 记审计，`dry_draft` 隔离拟写。新链不读写旧 flow_job 调度状态。首版在 flow_run 的运行状态中按 unit_key 保存计划、待写值、请求摘要及回执引用，用版本条件更新，冲突重读合并，不能整份覆盖并行结果。业务单元按租户、任务及版本、轮次、题号、分析师唯一，关联原作业而非单独领取。幂等键为规范化的租户、对象类型与编号、业务版本、单元、操作的摘要，不含 run_id 或尝试次数。写前持久化待写值和请求摘要，业务事务由 Java 持有，网络调用期间不持行锁。
+
+| 恢复点 | 判定与动作 |
+|---|---|
+| 人工确认后失主 | 3.3.5 的 continue_job 只追加一次执行机会；租约到期且额度耗尽时显示 failed。授权恢复接口核验原作业、代次与失败原因后显式 requeue_job，记录操作者，拒绝并发重复申请。不得用新 run_id 绕过审批 |
+| 模型返回，提交未知 | 先按键查回执。已提交则核版本和独立 GET；未提交且有待写值只重放原值。查不到服务、冲突或回读异常均阻断。确认未提交且结果不可复用才允许重算，计入实际调用 |
+| 第 12 条提交后退出 | 13 个单元每批最多 4 个；先核 12 份回执再构造第 13 个 Agent。无工具单次推理样例必须核对模型入口 13 次、唯一结果 13 份、汇合一次，不承诺任意故障下模型恰好一次 |
+| completed 但缺回执 | 保留原生状态，业务状态标阻断并列出缺失单元；禁止出卡。旧代次不得覆盖新状态，业务侧同键冲突拒绝 |
+
+### D6 路由、人工和动态并行（FLOW-01、02）
+
+- 判别与图谱用 Parallel，相关才等齐进入初判；不相关不建任务，晚到结果不再推进，不承诺原生并行立即取消其他分支。二态用 Condition；三态规则字典先校验 decision，再由 Router.selector 返回同名 choice。未知值报错，不依赖空路由自动终止。
+- 三条 choice 分别输出规范化决定；顶层检查读取已校验的决定，不能把 Router 聚合输出直接当字符串。放行使用顶层无副作用检查 Step，绑定可信 `HumanReview.requires_output_review` 谓词，仅 needs_human 暂停。rejected 由顶层 StepOutput(stop=True) 明确终止，approved 免审。建任务前再查有效放行依据；缺等待记录、审核存储异常或分支状态不明均不得继续。嵌套审核曾未暂停，不作为默认路径。
+- 决定接口校验租户、角色、原 run/session、等待点及版本，条件写入唯一决定；同值返回原结果、异值 409、越权 403。提交后按原始 StepRequirement 调用 continue_job，失败按原决定对账补送；拒审取消，恢复重入不得重复建任务。报到按题目覆盖和角色授权单独核实，无人或缺题继续等待；计划冻结后再恢复，不重做取数和拆题。
+- 受信函数 Step 按冻结计划过滤已核实单元，分批构建原生子 Workflow + Parallel。QueueConfig.max_concurrency=4 限工作流作业，不是全局模型并发；单副本对分析调用共享 4 个许可，按批最大 4，另测 100 作业积压。齐备后按计划版本条件登记汇合，幂等交接；核对不通过最多改卡一次，复核仍失败不得交接。
 
 ### D7 Skill 与工具只按可信相对键和注册名装配
 
-- `skills/resolver.py:resolve_skill(key, *, allowed=None, root=None)`：`key` 必须匹配 `^[a-z0-9][a-z0-9-]*$`；`root` 缺省 `Path(__file__).resolve().parent`（即 `judgment_agent/skills`，不依赖 cwd）；解析后要求 `is_relative_to(root.resolve())`（拦截 `..` 与符号链接逃逸）、`SKILL.md` 存在且非空；`allowed` 非空时还需在授权资源集合内。
+- `skills/resolver.py:resolve_skill(key, *, allowed=None, root=None)`：`key` 必须匹配 `^[a-z0-9][a-z0-9-]*$`；`root` 缺省 `Path(__file__).resolve().parent`（即 `judgment_agent/skills`，不依赖 cwd）；解析后要求 `is_relative_to(root.resolve())`（拦截 `..` 与符号链接逃逸）、`SKILL.md` 存在且非空；运行时必须传入明确授权集合，缺失或空集合均拒绝加载。
 - 能力表存相对键（如 `corn-analysis-demo`），不存绝对路径。
-- `tools/registry.py:TOOL_BUILDERS` 是名字 → 构建函数的唯一注册表；配置只能引用已注册名字，未知名字在配置校验阶段拒绝；不执行配置提供的任意启动命令或路径。
+- `tools/registry.py:TOOL_BUILDERS` 仅保留必要的受信协议构造映射，解析后绑定 Agno Registry；配置只能引用已注册名字，未知名字在配置校验阶段拒绝；不执行配置提供的任意启动命令或路径。
 - 本期注册工具：`calculator`（Agno `CalculatorTools` 受限子集）、`indicator_search`、`indicator_query`（离线合成数据，返回 JSON 字符串并带 `source: SYNTHETIC`）、`data_search_mcp`（见 D8）、`business_http`（见 D10）。
 
 ### D8 MCP：按租户/用户隔离实例，权限取交集，调用前复核
 
-- `tools/mcp_client.py:McpClient(endpoint, token, timeout=60.0)` 实现 Streamable HTTP JSON-RPC：`initialize`（`protocolVersion: "2025-03-26"`）→ `notifications/initialized`（期望 202）→ `tools/list` → `tools/call`；`Authorization: Bearer <token>`（token 来自 `env:` 引用）；错误分为 `McpTimeout`、`McpAuthError`、`McpBusinessError`，不打印请求头/密钥。
+- 目标优先核验原生 MCPTools 的协议和权限能力；现有 `tools/mcp_client.py:McpClient` 实现 Streamable HTTP JSON-RPC：`initialize`（`protocolVersion: "2025-03-26"`）→ `notifications/initialized`（期望 202）→ `tools/list` → `tools/call`；`Authorization: Bearer <token>`（token 来自 `env:` 引用）；错误分为 `McpTimeout`、`McpAuthError`、`McpBusinessError`，不打印请求头/密钥。
 - `tools/authz.py:intersect_tools(discovered, whitelist, agent_scope, tenant_grant, user_grant) -> AuthzResult(allowed, missing_in_service, unauthorized_discovered)`：`allowed = 发现 ∩ 白名单 ∩ Agent 范围 ∩ 租户授权 ∩ 用户授权`；白名单有而服务未发现记为 `missing_in_service`，服务发现但未授权记为 `unauthorized_discovered`，两者分开报告，不按数量推断名称。
 - 客户端实例按 `(tenant_id, user_id, endpoint, credential_ref)` 缓存，不跨租户/凭证共享。
 - 调用前用当前授权再查一次 `require_tool_allowed`；权限不可判定或已撤销 → 在发出远端请求前拒绝并记录脱敏事件。
 - 真实服务超时/认证/业务错误 → 标明来源与失败，**不静默回退到合成结果**；必需底数缺失 → 阻断拆题。
 - 本地测试服务：`demo/local_mcp_server/` 单独进程、回环地址，提供 25 个测试工具（其中 2 个不在 23 项白名单内）用于“发现-白名单-角色-授权”交集验证。真实 `data-search-mcp` 联调另行授权。
 
-### D9 默认离线模型；真实模型必须显式授权
+### D9 授权联调与超时（UI-01）
 
-- `models/registry.py:build_model(spec, config)`：`provider == "offline"` → `models/offline.py:OfflineModel`（Agno `Model` 适配器，按角色返回固定/合成的 JSON 输出，不联网、不读密钥）；`provider == "deepseek"` → 复用 `demo.py` 的 `DeepSeek(id=model_id, base_url=os.environ[base_url_env], api_key=resolve_secret_ref(ref), timeout=60, max_retries=0)`，且必须同时满足 `features.allow_real_model=true`、模型行 `authorized=true`、调用者具备授权，否则在调用前拒绝。
-- 端点地址只来自环境变量，**不接受页面或请求参数指定**。离线与真实调用的来源在事件里标明。
-- 备选：默认真实模型——离线/CI 无法验收——不采用；测试里 monkeypatch 模型——不能证明真实 Agno 路径——不采用。
+真实联调默认 `qwen3.6-plus`，可选 `deepseek-v4-pro`。开关、配置授权、调用人权限和密钥均满足才调用服务端指定网关。缺失、超时、模型失败均显式报错，不切换到离线；CI 明确选用 OfflineModel。HTTP、模型、MCP 分别设置客户端期限，HumanReview.timeout 控制审核，QueueConfig.timeout_seconds 控制作业；禁止将其混作 Step 参数。停机等待小于租约宽限。
 
 ### D10 独立业务服务：枚举操作 + 幂等回执 + 独立回读
 
@@ -131,6 +127,7 @@
 | `WRITE_ANALYSIS` | `POST /demo/field-updates` | 任务、业务版本、单元、字段集、幂等键 |
 | `READ_FORM` | `GET /demo/tasks/{task_id}/form` | 八组字段：`event`、`snapshot`、`task`、`topics`、`analyst_plan`、`analyst_results`、`dispatch_log`、`evaluation`（可为空列表，不可缺组） |
 
+- 目标补充事件级写入 `EVENT_JUDGE_RESULT`、按键查询 `READ_RECEIPT` 和按事件版本独立回读；与任务级写入共用授权映射机制，不按角色分派。未配置操作不发写请求；已有预览宽表不能充当正式验收。GET 必须传业务版本并比对返回对象、版本、单元及字段。
 - `WRITE_ANALYSIS` 在**同一事务**内校验身份/租户、任务版本、单元归属、字段白名单与类型，写 `mock_business.write_receipt(idempotency_key PK, request_hash, response JSONB)` 与业务字段：同键同哈希返回原回执且只写一次；同键异哈希返回 409 冲突；任一非法字段或版本过期整次拒绝（422/409），已存值不变、不产生成功回执。
 - 基座侧 `tools/business_http.py:BusinessHttpClient` 实现固定操作枚举与字段白名单；写成功不算完成，必须 `READ_FORM` 独立回读一致才算成功（写接口回显不能当证据）。
 - 不提供正式发布/交接写接口；`handoff` 只在运行状态里记录。
@@ -146,9 +143,10 @@
 ### D12 追踪 API 与本地演示页
 
 - 路由前缀 `/demo`（`api/routes.py`，在 `main.py` 的 FastAPI app 上 `include_router`）：
-  - `POST /demo/runs`：参数 `event_id`、`flow_code`、`flow_version?`、`model_code?`、`scenario?`、`language?`（`zh|en`）、`mode`（`execute|dry-run`）；返回 `run_id`。
+  - `POST /demo/runs`：目标增加必填 `request_id`、`business_version`；参数 `event_id`、`flow_code`、`flow_version?`、`model_code?`、`scenario?`、`language?`（`zh|en`）、`mode`（`execute|dry-run`）；返回 `run_id`。
   - `GET /demo/runs/{run_id}`：返回运行状态（`created|running|waiting|completed|failed|cancelled`）、节点状态（未执行/运行中/等待/跳过/失败/完成）、当前节点与候选下一步、分支依据、并行单元（题号、分析师、单元号、尝试次数、耗时、汇合进度）、实际挂载与使用的模型/Skill/工具/MCP、脱敏输入输出、HTTP 回执、回读差异/拟写差异、错误类别与受阻后继、`handoff_status`（与框架终态分开）。
   - `POST /demo/runs/{run_id}/waits/{wait_id}/decision`：人工放行/拒绝；`POST /demo/runs/{run_id}/reports`：分析师报到。
+  - `POST /demo/runs/{run_id}/requeue`（目标）：仅授权操作者对失败作业提交原因与预期尝试代次；状态冲突 409，未授权 403，受理 202，不等于完成。
   - `GET /demo/ui`：返回 `web/index.html` 静态页（原生 HTML+JS，无构建步骤），页面只渲染后端返回的状态，不用定时动画推进状态。
 - 身份上下文：`auth/context.py:resolve_actor(request)` 从本地令牌映射 `(tenant_id, user_id, role)`（`operator|viewer`）；查询按租户过滤，跨租户返回 404 且不泄露详情；只读用户恢复等待 → 403 + 审计事件。
 - 脱敏：`observability/redact.py:redact(value)` 掩码 `Authorization`、`api_key`、`token`、`secret`、`password`、`cookie` 字段，字符串截断为“前 32 字节 + 长度”，不落模型内部推理原文；事件写 `run_event`。
@@ -160,66 +158,44 @@
 | --- | --- |
 | 运行 completed 不是发布许可 | `flow_run.status` 与 `handoff_status` 分字段；无发布接口；页面 completed 不显示为已发布 |
 | 缺失或异常数据禁止进入草稿步骤 | 节点输出校验失败/必需底数缺失 → 该节点或单元 `failed`，后继 `blocked`，不生成草稿/出卡 |
-| 关键节点异常 fail、拒审 cancel | 执行器失败策略 `fail`；人工 `reject` → 运行 `cancelled` |
+| 关键节点异常 fail、拒审 cancel | 关键步骤失败阻断，单独核实业务状态；人工 `reject` → 运行 `cancelled` |
 | 权限/事务/正式发布归 Java 业务服务 | 演示只做本地令牌与租户校验；`demo/business_service` 仅模拟；不提供正式发布接口 |
 | 演示仅用本地模拟数据 | 全部种子与业务数据为合成样例，库为本机隔离库，不接业务库 |
 | 变更字段、状态、默认值前需更新设计和回归用例 | 任何字段/状态/默认值变更必须同步修改本设计并补 `backend/tests/` 回归用例 |
 
-- 兼容边界：`inventory` Workflow、`demo.py` 接口与默认行为零改动；新增表全部在新 schema `phase2` / `mock_business`，不改既有表或默认值；删除 `demo/business_service/` 后 `judgment_agent` 仍可导入。
+- 兼容边界：`inventory` Workflow、`demo.py` 接口与默认行为零改动；既有表按下述兼容迁移；删除 `demo/business_service/` 后 `judgment_agent` 仍可导入。
 
 ### D14 依赖与测试运行方式
 
 - 不新增三方包：`FastAPI`、`SQLAlchemy`、`psycopg`、`PyYAML` 已在 `backend/uv.lock` 中；实现只用已锁定版本。
-- 数据库访问用 SQLAlchemy 2.1 同步 `Session` + `psycopg` 3；FastAPI 路由声明为 `def`（线程池执行）；Worker 为同步循环，可 `python -m judgment_agent.runtime.worker --once` 单步执行。
+- 数据库访问用 SQLAlchemy 2.1 同步 `Session` + `psycopg` 3；FastAPI 路由声明为 `def`（线程池执行）；QueueWorker 在异步生命周期启动、停止，阻塞调用隔离，不在每步新建事件循环。
 - 测试：`backend/tests/test_*.py`；纯逻辑单测不依赖外部服务；需要 PostgreSQL 的集成测试用环境变量 `JUDGMENT_TEST_DSN` 指向隔离测试库，未设置时 `pytest.skip("需要 JUDGMENT_TEST_DSN 隔离测试库")` 明确跳过，不伪装通过。
 
 ## 架构图
 
 ```mermaid
-flowchart LR
-  subgraph Client[本地演示页 / API]
-    UI[web/index.html]
-  end
-  subgraph Base[backend/app/judgment_agent]
-    API[api/routes.py]
-    CFG[core/config.py + flow_graph.py + snapshot.py + seed.py]
-    ENG[runtime/engine.py + executor.py + queue.py + waits.py + dispatch.py + recovery.py + dryrun.py]
-    AG[agents/factory.py]
-    MOD[models/registry.py + offline.py]
-    SK[skills/resolver.py]
-    TL[tools/registry.py + mcp_client.py + authz.py + business_http.py]
-    VAL[validators/contracts.py + mapping.py]
-    OBS[observability/redact.py + events.py]
-  end
-  subgraph Data[PostgreSQL judgment]
-    P2[(schema phase2)]
-    MB[(schema mock_business)]
-  end
-  subgraph External[独立进程]
-    BS[demo/business_service HTTP 127.0.0.1:18090]
-    LM[demo/local_mcp_server 测试 MCP]
-  end
-  UI --> API --> ENG
-  API --> CFG
-  ENG --> AG --> MOD
-  AG --> SK
-  AG --> TL
-  ENG --> VAL
-  ENG --> OBS --> P2
-  CFG --> P2
-  ENG --> P2
-  TL -->|HTTP 固定操作枚举| BS --> MB
-  TL -->|Streamable HTTP JSON-RPC| LM
-  TL -. 仅显式授权 .-> RealMCP[真实 data-search-mcp]
-  MOD -. 仅显式授权 .-> RealLLM[真实模型]
+flowchart TB
+  J[Java 业务服务] -->|经 AgentOS 受理、冻结并入队| P[(PG 智能体配置库)]
+  Q <-->|启动或恢复与状态| W[Workflow 原生步骤与控制流]
+  Q[QueueWorker 队列执行器] <-->|领取、续租与确认| P
+  W <-->|配置快照与会话| P
+  W <-->|智能体步骤| A[Agent 模型与工具]
+  W <-->|确定性步骤| C[业务适配器]
+  A <-->|按需工具| C
+  C <-->|授权 HTTP| J
+  J <-->|事务与回执| B[(PG 业务库)]
+  A <-->|推理| M[模型网关]
+  C <-->|工具协议| X[MCP 与指标服务]
 ```
+
+业务适配器负责通用能力接入，即协议与权限适配，不是新的执行器。AgentOS 入口与队列存储在图中简写，Java 不直接调用 Worker。
 
 ## Risks / Trade-offs
 
 | 风险 | 缓解 |
 | --- | --- |
 | 本地无 PostgreSQL 导致无法验收 | `core/config.py` 启动时校验；集成测试用 `JUDGMENT_TEST_DSN` 显式跳过；纯逻辑单测不依赖 DB |
-| 崩溃恢复窗口的语义错误（重复写/漏写） | 幂等键确定性生成；`write_receipt` 唯一键 + 请求哈希；`flow_job` `(run_id, unit_key)` 唯一 + 状态条件更新；用假时钟测试租约过期 |
+| 崩溃恢复窗口的语义错误（重复写/漏写） | 幂等键确定性生成；`write_receipt` 唯一键 + 请求哈希；恢复前核实回执；隔离库跨进程验证失主重领与额度耗尽 |
 | Agno 3.3.5 自定义离线模型接口不稳定 | 离线模型放在 `models/offline.py` 单点适配；Agent 构造集中在 `agents/factory.py`；对外只暴露 `build_model`/`build_agent` |
 | 真实 `data-search-mcp` 工具名未知（25 项未逐项核对） | 本地 stub 固定 25 项夹具；交集与报告逻辑与真实服务解耦；真实联调另行授权 |
 | 动态分派/汇合竞态（重复通知、乱序） | 全部状态转移走 `flow_run` 行锁 + 条件 UPDATE + 唯一约束；`joined_at WHERE IS NULL` 保证只汇合一次 |
@@ -228,13 +204,18 @@ flowchart LR
 
 ## Migration Plan
 
-1. `backend/uv sync --frozen`（依赖已在 lock 内，不新增包）。
-2. 配置：新增 `backend/config/application.yaml`，用环境变量提供 `JUDGMENT_DATABASE_DSN`、`JUDGMENT_BUSINESS_DSN`、`DEMO_BUSINESS_TOKEN`、`DATA_SEARCH_MCP_ENDPOINT`、`DATA_SEARCH_MCP_TOKEN`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_API_KEY`。
-3. 初始化隔离库 `judgment`：`core/db.py:create_schema` 建 `phase2` 表；`core/seed.py:seed_demo` 重复执行幂等。
-4. 启动：业务服务 `uvicorn demo.business_service.app:app --host 127.0.0.1 --port 18090`；本地 MCP 测试服务 `python -m demo.local_mcp_server`；主服务 `uvicorn judgment_agent.main:app`（保留 AgentOS 挂载）。
-5. 验收后回退：本期只新增 schema 与目录；回退执行 `git revert` 对应提交并 `DROP SCHEMA phase2, mock_business CASCADE`（仅演示库）；无存量数据迁移。
+1. 先在隔离库演练；备份表结构、版本摘要、在途清单并核对恢复能力。已有库用幂等增量迁移，不重复初始化。七表加备注，格式字段默认 1，新增列先可空；旧版本不改摘要。放宽 entry/edges 非空，以格式互斥约束保护旧版；格式 2 禁用 handler_key。
+2. 先建两个唯一索引（切换前确保 slot 非空、position 为正，避免 NULL 绕过唯一性）：根级按版本三键、slot、position，非根再含 parent_code，分别用父键为空与非空过滤。旧行 slot 回填 steps；核查通过后事务内替换旧的版本内全局 position 唯一约束，加入父级复合外键。业务单元确认及待写引用先复用运行状态，按运行版本条件更新，禁止复制队列。
+3. 先部署双格式可读版本。旧任务固定原链排空，按租户发布新版本，只让新运行走原生链。投递、恢复按运行归属互斥；新链未完成前保留相应 Worker。隔离库完成双版本、越权、故障、恢复、dry-run 和业务回读验证后，才申请联调库切换。
+4. 回退只切新请求的发布版本；已受理任务保留快照及原执行归属。若故障影响原生恢复，停止新投递，隔离未决作业，按回执核对后受控恢复。不删表、不降级重放、不清空既有业务数据。
+
+## 验收边界
+
+本地 POC 用独立 PG、离线模型、顶层人工确认、显式重入队及模拟回执完成 13 单元恢复；非真实 Java 或网关联调。另测顶层条件审核：自动通过进入后继，人工暂停，拒绝和非法值显式终止后框架仍可能 completed。组合方案须在正式工程复测条件审核跨进程续跑、反序列化回调、并发限额、实际 AgentOS 入队与 Java 独立回读，不以 POC 代替验收。
 
 ## Open Questions
+
+- 已批 BIZ-01 的 C51 为 2380 元/吨，现有 seed_data.py 与 V4.0 为到港量 2380 吨。待业务确认指标编码和量纲，禁止混用或默改规格；冲突未解决前不签收该样例。
 
 - 真实 `data-search-mcp` 25 个工具名称与 23 项白名单的逐项核对，待另行授权联调时补齐；不影响本期本地 stub 验收。
 - 一期 `ZhihuiIndicatorClient` 是否即业务所称“智慧产研”，待有权限访问时核对；本期指标工具用离线合成实现同一接口契约。
