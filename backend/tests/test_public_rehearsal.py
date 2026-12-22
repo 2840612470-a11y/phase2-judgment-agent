@@ -100,3 +100,41 @@ def test_native_readback(db):
     assert current.get_session('fixture-session').session_data['digest'] == 'original'
     assert set(inspect(db.engine).get_table_names(schema='public')) == {
         'agno_sessions', 'agno_jobs', 'agno_runs', 'agno_schema_versions'}
+
+
+@pytest.mark.parametrize('fault', [None, 'orphan', 'conflict', 'tenant'])
+def test_wide_history_merge(business_engine, fault):
+    from demo.business_service import store
+    from sqlalchemy.exc import DBAPIError
+
+    path = Path(__file__).parents[1] / 'scripts/public_business.sql'
+    with business_engine.connect() as conn:
+        sql = conn.exec_driver_sql
+        sql("INSERT INTO mock_business.task(task_id,tenant_id,event_id,business_version) "
+            "VALUES ('T','demo','EVT-CORN-001','v1')")
+        sql('''INSERT INTO mock_business.task_form VALUES
+            ('T','demo','v1','{"analyst_results":{"U1":{"result":"saved"}}}')''')
+        sql('''INSERT INTO mock_business.write_receipt(idempotency_key,tenant_id,request_hash,response)
+            VALUES ('K','demo','hash','{"task_id":"T","business_version":"v1","receipt_id":"K",
+                    "unit_key":"U1","fields":{"result":"saved"}}')''')
+        for n in range(2):
+            conn.execute(store.wide.insert().values(
+                tenant_id='demo', run_id=f'r{n}', event_id='EVT-CORN-001', version='v1',
+                source='archive', subject='corn', region='CN', title='玉米到港量减少',
+                category='供给', variety='玉米', description='到港量环比 -12%', changes=[n]))
+        if fault:
+            sql({'orphan': 'DELETE FROM mock_business.task',
+                 'tenant': "UPDATE mock_business.write_receipt SET tenant_id='other'",
+                 'conflict': "UPDATE mock_business.task_form SET form='{}'"}[fault])
+            with pytest.raises(DBAPIError, match='unmatched'):
+                sql(path.read_text(encoding='utf8'))
+            conn.rollback()
+            assert not inspect(conn).has_table('judgment_wide', schema='public')
+            return
+        sql(path.read_text(encoding='utf8'))
+        row = sql('SELECT * FROM public.judgment_wide').mappings().one()
+        assert row['task_id'] == 'T' and row['receipts']['K']['request_hash'] == 'hash'
+        assert row['analyst_results']['U1']['result'] == 'saved'
+        assert row['evaluation'] == []
+        assert [row['history'][r]['changes'] for r in ('r0', 'r1')] == [[0], [1]]
+        assert sql('SELECT count(*) FROM mock_business.judgment_wide').scalar_one() == 2
