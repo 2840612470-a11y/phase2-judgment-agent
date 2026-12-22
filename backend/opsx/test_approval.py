@@ -18,7 +18,7 @@ class DecisionTest(unittest.TestCase):
         subprocess.run(['git',*args],cwd=self.root,check=True)
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         for key, val in [('ROOT', self.root), ('HERE', self.root/'module/opsx')]:
@@ -28,6 +28,7 @@ class DecisionTest(unittest.TestCase):
         gate.HERE.mkdir(parents=True)
         self.file = gate.HERE/'records/jf-demo.jsonl'
         self.git('init','-q','-b','feat/jf-demo')
+        self.git('config','core.autocrlf','false')
         self.git('config','user.email','fixture@example.invalid')
         self.git('config','user.name','Fixture')
         self.ev = 'openspec/changes/jf-demo/explore.md'
@@ -130,14 +131,41 @@ class DecisionTest(unittest.TestCase):
         self.assertRaises(ValueError,self.decide,self.both)
         self.dialog.assert_not_called()
 
+    def test_stage_policy(self):
+        for stage in gate.STEPS:
+            if stage in gate.MANUAL_STAGES:
+                approval.require_stage_policy(stage, False)
+                self.assertRaisesRegex(ValueError,'本人确认阶段不能自动留痕',approval.require_stage_policy,stage,True)
+            else:
+                approval.require_stage_policy(stage, True)
+                self.assertRaisesRegex(ValueError,'auto_check.py',approval.require_stage_policy,stage,False)
+
+    def test_auto_check_writes_without_dialog(self):
+        ev = self.ev
+        head = approval.git('rev-parse','HEAD')
+        with contextlib.redirect_stdout(io.StringIO()):
+            approval.apply('jf-demo','explore',ev,'自动检查：证据已提交','Local','fixture-auto-2',head,True)
+        rows = self.rows()
+        self.assertEqual([r['action'] for r in rows],['pass','approve'])
+        self.assertEqual([r['confirmation'] for r in rows],['auto-check','auto-check'])
+        self.assertEqual(gate.replay(rows),('proposal',False))
+        self.dialog.assert_not_called()
+
+
     def test_all_stages(self):
         d='openspec/changes/jf-demo/'
         paths=[d+x for x in ('explore.md','proposal.md','specs/demo/spec.md','design.md','tasks.md')]+['docs/superpowers/plans/2026-12-16-jf-demo.md',d+'implementation.md',d+'verify.md','openspec/changes/archive/2026-12-16-jf-demo/tasks.md']
         for i,(step,ev) in enumerate(zip(gate.STEPS,paths,strict=True)):
             if i: self.prepare(ev)
-            self.decide(self.both,i,step,ev)
+            head = approval.git('rev-parse','HEAD')
+            with contextlib.redirect_stdout(io.StringIO()):
+                if step in gate.MANUAL_STAGES:
+                    approval.apply('jf-demo',step,ev,self.both,'Local',f'fixture-{i}',head)
+                else:
+                    approval.apply('jf-demo',step,ev,'自动检查：证据已提交','Local',f'fixture-{i}',head,True)
         self.assertEqual(len(self.rows()),18)
         self.assertEqual(gate.replay(self.rows()),(None,False))
+        self.assertEqual(self.dialog.call_count,2)
 
 
 if __name__=='__main__':

@@ -1,5 +1,5 @@
 """研判服务 OPSX 留痕。仓库根目录运行 python3 backend/opsx/gate.py。
-用法: gate.py <变更名> status | check。真实决策统一交 approval.py 弹窗确认；旧记录只读兼容。
+用法: gate.py <变更名> status | check。design/verify 由 approval.py 本人弹窗确认，其余阶段由 auto_check.py 自动检查留痕；旧记录只读兼容。
 本人先 pass/fail 验证，再 approve/reject 自评；驳回后重新验证。变更已批内容时先 reopen 对应阶段。
 每次写入前将待审产物提交到 Git，使用本人 Git 邮箱。记录文件也要提交。Git 邮箱只用于记录，不认证本人身份。
 """
@@ -16,13 +16,15 @@ STEPS = {
     'explore': '范围、需求编号、验收样例及未决项',
     'proposal': '提案、影响范围与不做事项',
     'specs': '正常、异常、权限和幂等场景',
-    'design': '接口、数据模型、事务与回滚',
+    'design': '接口、数据模型、事务与回滚（本人确认）',
     'tasks': '任务到验收项的对应关系和责任人',
     'write-plan': '实现顺序、改动文件、测试命令',
     'executing-plans': '实现提交、任务完成情况与单测',
-    'verify': '严格校验、模块测试及验收样例结果（本人自评）',
-    'archive': '归档路径、规范同步与遗留项（本人自评）',
+    'verify': '严格校验、模块测试及验收样例结果（本人验收）',
+    'archive': '归档路径、规范同步与遗留项',
 }
+# 需要本人弹窗确认的阶段；其余阶段由 auto_check.py 自动检查后留痕。
+MANUAL_STAGES = frozenset(('design', 'verify'))
 
 
 def require(ok, message):
