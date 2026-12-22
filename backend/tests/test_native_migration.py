@@ -8,6 +8,20 @@ from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 
 
+def test_public_stage_guards(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / 'scripts'))
+    from migrate_judgment_public import check_target
+
+    check_target(('judgment', 'deerflow', 0, 0, 27, 13))
+    for i, bad in enumerate(('postgres', 'other', 1, 1, 26, 12)):
+        row = ['judgment', 'deerflow', 0, 0, 27, 13]
+        row[i] = bad
+        with pytest.raises(ValueError):
+            check_target(tuple(row))
+
+
 def test_upgrade_old_tables(db):
     # Transaction-local legacy fixture: restore the original schema by rollback.
     with db.engine.connect() as conn:

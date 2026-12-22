@@ -1,6 +1,10 @@
--- Rehearsal only. Never apply an incomplete migration on a shared database.
+-- Shared DDL. Development staging needs an explicit transaction-local guard.
 DO $$ BEGIN
- IF current_database() <> 'judgment_test' OR current_user <> 'judgment_test'
+ IF current_database()='judgment' AND current_user='deerflow'
+    AND current_setting('judgment.stage',true)='public-v14-create-only'
+    AND current_setting('transaction_isolation')='repeatable read' THEN
+    PERFORM pg_advisory_xact_lock(hashtext('judgment.public.v14'));
+ ELSIF current_database() <> 'judgment_test' OR current_user <> 'judgment_test'
     OR current_setting('judgment.test_scope', true) IS DISTINCT FROM 'isolated'
     OR inet_server_addr() IS DISTINCT FROM '127.0.0.1'::inet THEN
     RAISE EXCEPTION 'isolated test database required';
