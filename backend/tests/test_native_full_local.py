@@ -137,3 +137,70 @@ def test_full_recovery(business, tmp_path):  # noqa: F811
     groups = client.read_form(task['task_id'], business_version='v1')['groups']
     assert len(groups['dispatch_log']) == 13 and set(groups['analyst_results']) == set(keys)
     client.close()
+
+
+def test_queue_review(business, business_engine, monkeypatch):  # noqa: F811
+    import pytest
+    from agno.db.postgres import PostgresDb
+    from agno.db.schemas.jobs import QueuedJob
+    from agno.os.job_queue import QueueConfig, QueueWorker, resolve_queue_store
+    from fastapi import HTTPException
+    from judgment_agent.models.offline import OfflineModel
+    from judgment_agent.runtime.native_jobs import full_workflow, review_job
+
+    client = BusinessHttpClient(business, 'tok-demo')
+    event = client.read_event('EVT-CORN-001')
+    snap = {'definition': definition(), 'event': {**event, 'version': 'v1'},
+            'reports': [{'agent': 'data_analyst', 'analyst_id': 'a'}]}
+    db = PostgresDb(db_engine=business_engine, db_schema='queue_review', job_table='jobs')
+    db.ensure_jobs_table()
+    cfg = QueueConfig(durable=True, deployment_id='corn-pilot', max_attempts=1, poll_interval=0.1)
+    limit = asyncio.Semaphore(4)
+    calls = []
+
+    def answer(model, messages):
+        calls.append(model.role)
+        return json.dumps({'topic_splitter': {'topics': [{'topic_no': 1}]},
+                           'data_analyst': {'summary': 'local', 'fields': {'source': 'fixture'}, 'evidence': []},
+                           'card_checker': {'decision': 'pass'}, 'cross_analyst': {'summary': 'local'}}.get(
+                               model.role, {'related': True, 'confidence': 72}))
+
+    monkeypatch.setattr(OfflineModel, '_content', answer)
+
+    def resolve(component_type, component_id, **kwargs):
+        return full_workflow(db, component_id, snap, client, limit, config=AppConfig(), grants=frozenset(),
+                             allowed_skills=set(), allowed_tools=set(), allow_offline_test=True)
+
+    async def leg(rid, expected):
+        worker = QueueWorker(resolve_queue_store(cfg, db), resolve, cfg)
+        await worker.start()
+        try:
+            async with asyncio.timeout(45):
+                while (job := db.get_job(rid))['status'] in ('queued', 'running'):
+                    await asyncio.sleep(0.1)
+            assert job['status'] == expected, str(job.get('error'))[:250]
+        finally:
+            await worker.stop()
+
+    async def exercise():
+        for decision, terminal in [('reject', 'cancelled'), ('approve', 'completed')]:
+            rid = 'run-' + os.urandom(6).hex()
+            job = QueuedJob(id=rid, component_type='workflow', component_id=rid, session_id='pilot-' + rid,
+                            user_id='ops', deployment_id='corn-pilot', idempotency_key=rid,
+                            payload={'input': json.dumps(event), 'kwargs': {}})
+            assert db.enqueue_job(job.to_dict())['accepted']
+            await leg(rid, 'paused')
+            assert not client.write_requests
+            with pytest.raises(HTTPException):
+                review_job(db, rid, decision, 99)
+            review_job(db, rid, decision, 1)
+            with pytest.raises(HTTPException):
+                review_job(db, rid, 'reject', 1)
+            await leg(rid, terminal)
+            assert client.write_requests == int(decision == 'approve')
+        assert calls.count('classifier') == 2 and calls.count('data_analyst') == 1
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        client.close()

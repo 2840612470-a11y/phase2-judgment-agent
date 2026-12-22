@@ -64,6 +64,49 @@ def verify(row, rid, event, code, expected, receipt):
         raise ValueError('回执不符')
 
 
+def review_job(store, rid, decision, attempt):
+    job = store.get_job(rid) or {}
+    if (decision not in ('approve', 'reject') or job.get('status') != 'paused'
+            or job.get('attempt') != attempt or job.get('component_id') != rid
+            or job.get('component_type') != 'workflow' or job.get('user_id') != 'ops'
+            or job.get('deployment_id') != 'corn-pilot' or job.get('session_id') != 'pilot-' + rid):
+        raise HTTPException(409, '任务不在当前审核轮次')
+    wf = Workflow(id=rid, name='corn-pilot', db=store, telemetry=False, steps=[])
+    run = wf.get_run_output(rid, session_id=job['session_id'], user_id='ops')
+    pending = run.step_requirements if run else None
+    if not pending or len(pending) != 1 or pending[0].step_name != 'human_confirm' or not pending[0].needs_output_review:
+        raise HTTPException(409, '没有待处理的放行审核')
+    req = pending[0]
+    if decision == 'approve':
+        req.confirm()
+    else:
+        req.reject()
+    result = store.continue_job(rid, {'step_requirements': [req.to_dict()]})
+    if result['outcome'] != 'queued':
+        raise HTTPException(409, '审核状态已变更，请刷新')
+    return {'run_id': rid, 'status': 'queued'}
+
+
+def full_workflow(store, rid, snap, client, limit, **options):
+    from judgment_agent.workflows.rules import RuleContext
+
+    def approved(ctx):
+        job = store.get_job(ctx.run_id) or {}
+        reqs = (job.get('payload') or {}).get('continue', {}).get('step_requirements', [])
+        return (len(reqs) == 1 and reqs[0].get('step_name') == 'human_confirm'
+                and reqs[0].get('confirmed') is True)
+
+    frozen = snap['definition']
+    event = snap['event']
+    ctx = RuleContext(rid, 'demo', event['event_id'], 'dry-run', 'zh',
+                      {'reports': snap['reports'], 'business_version': event['version']},
+                      {'start': {'event': event}}, client)
+    wf = assemble_agents(frozen, snapshot_digest(frozen), KEY, user_id='ops', run_id=rid,
+                         rule_context=ctx, approval=approved, receipt_lookup=client.lookup_receipt,
+                         analysis_limit=limit, **options)
+    return Workflow(id=rid, name='corn-pilot', db=store, telemetry=False, steps=wf.steps)
+
+
 def pilot():
     load_env_file()
     cfg = load_config()
@@ -95,6 +138,11 @@ def pilot():
             state['trace'] = [*state['trace'], entry]
             session.execute(flow_run.update().where(flow_run.c.run_id == rid).values(state=state, status=status))
 
+    from judgment_agent.tools.business_http import BusinessHttpClient
+
+    client = BusinessHttpClient(base, require_env(cfg.business.token_env), cfg.business.timeout_seconds)
+    limit = asyncio.Semaphore(4)
+
     def resolve(component_type, component_id, **kwargs):
         rid = component_id
         if component_type != 'workflow' or not re.fullmatch('run-[a-f0-9]{12}', rid):
@@ -105,10 +153,17 @@ def pilot():
             if snapshot_digest(snap) != row.snapshot_sha256:
                 raise ValueError('快照不符')
             frozen = snap['definition']
-            if freeze_agents(session, KEY, preview=True, prefix=2) != frozen:
+            if freeze_agents(session, KEY, preview=True, prefix=None if snap.get('full') else 2) != frozen:
                 raise ValueError('试点配置或授权已变更')
         event = snap['event']
         reads = []
+        if snap.get('full'):
+            if any(s['model']['model_id'] != 'qwen3.6-plus' for s in frozen['agents'].values()):
+                raise ValueError('完整试点仅支持千问 3.6 Plus')
+            return full_workflow(store, rid, snap, client, limit, config=cfg, grants=frozenset(),
+                                 allowed_skills={'judgment-demo', 'corn-analysis-demo'},
+                                 allowed_tools={'calculator', 'graph-http', 'query_arrivals', 'indicator'},
+                                 extra={'event_id': EVENT, 'http_get': business, 'http_reads': reads})
         wf = assemble_agents(frozen, snapshot_digest(frozen), KEY, config=cfg, user_id='ops', run_id=rid,
                              grants=frozenset(), allowed_skills={'judgment-demo'},
                              allowed_tools={'calculator','graph-http','query_arrivals'},
@@ -173,6 +228,7 @@ def pilot():
             yield
         finally:
             await worker.stop()
+            client.close()
             db.engine.dispose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -195,7 +251,20 @@ def pilot():
     def page():
         return FileResponse(Path(__file__).parents[1] / 'web' / 'pilot.html')
 
-    def submit(request_id):
+    @app.post('/runs/{rid}/review')
+    async def decide(rid: str, decision: str, attempt: int):
+        def accept():
+            with db.session_factory() as session:
+                row = session.execute(query(rid)).mappings().first()
+                if not row or not row.snapshot.get('full') or snapshot_digest(row.snapshot) != row.snapshot_sha256:
+                    raise HTTPException(409, '无有效的完整流程快照')
+            return review_job(store, rid, decision, attempt)
+
+        result = await asyncio.to_thread(accept)
+        worker.wake()
+        return result
+
+    def submit(request_id, full):
         rid = 'run-' + snapshot_digest(str(request_id))[:12]
         with db.session_factory.begin() as session:
             session.connection().exec_driver_sql('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
@@ -204,13 +273,20 @@ def pilot():
                 event = business('/demo/events/' + EVENT)
                 if set(event) != EVENT_KEYS or event['event_id'] != EVENT or event['source'] != '模拟资讯':
                     raise ValueError('非样例事件')
-                frozen = freeze_agents(session, KEY, preview=True, prefix=2)
+                frozen = freeze_agents(session, KEY, preview=True, prefix=None if full else 2)
                 snap = {'definition':frozen, 'event':event, 'request_id':str(request_id)}
+                if full:
+                    pins = frozen['contracts']['analyst_units']['candidate_versions']
+                    if set(pins) != {'market_analyst', 'data_analyst'} or len(frozen['contracts']) != 27:
+                        raise HTTPException(409, '完整试点配置不符')
+                    if any(c['code'] == 'data-search-mcp' for s in frozen['agents'].values() for c in s['capabilities']):
+                        raise HTTPException(403, '完整流程需要独立 MCP 授权，当前试点未配置')
+                    snap.update(full=True, reports=[{'agent': role, 'analyst_id': role} for role in sorted(pins)])
                 session.execute(insert(flow_run).values(run_id=rid, tenant_id='demo', user_id='ops', mode=MODE,
                     event_id=EVENT, flow_code=KEY['flow_code'], flow_version=3, snapshot=snap,
                     snapshot_sha256=snapshot_digest(snap), status='pending',state={'trace':[]}))
             else:
-                if prior.snapshot['request_id'] != str(request_id):
+                if prior.snapshot['request_id'] != str(request_id) or prior.snapshot.get('full', False) != full:
                     raise HTTPException(409)
                 if prior.status != 'pending':
                     return rid
@@ -225,8 +301,8 @@ def pilot():
         return rid
 
     @app.post('/runs/{request_id}')
-    async def start(request_id: UUID):
-        rid = await asyncio.to_thread(submit, request_id)
+    async def start(request_id: UUID, full: bool = False):
+        rid = await asyncio.to_thread(submit, request_id, full)
         worker.wake()
         return {'run_id':rid}
 
@@ -245,7 +321,7 @@ def pilot():
                 raise HTTPException(404)
         job = store.get_job(rid) or {}
         status = job.get('status','pending')
-        if status == 'completed' and row.status != 'verified':
+        if status == 'completed' and not row.snapshot.get('full') and row.status != 'verified':
             status = 'failed'
         from agno.db.base import SessionType
 
@@ -267,7 +343,8 @@ def pilot():
             except (httpx.HTTPError, ValueError):
                 pass  # Historical execution data remains available during a business outage.
         return {'run_id': rid, 'status': status, 'attempt': job.get('attempt'), 'input': safe(row.snapshot['event']),
-                'wide': wide, 'review': safe(native.get('step_requirements') or []),
+                'full': row.snapshot.get('full', False), 'wide': wide,
+                'review': safe(native.get('step_requirements') or []),
                 'error': safe(job.get('error')) if status == 'failed' else None,
                 'trace': safe(row.state['trace']), 'agents': {k: describe_mounts(v) for k, v in frozen['agents'].items()},
                 **run_view(frozen, native)}
