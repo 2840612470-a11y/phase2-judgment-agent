@@ -84,6 +84,8 @@ class IdempotencyConflict(ValueError):
 
 
 def init_db(engine) -> None:
+    if engine.url.database == 'judgment':
+        raise RuntimeError('旧版业务初始化已停用')
     with engine.begin() as conn:
         conn.exec_driver_sql(f'CREATE SCHEMA IF NOT EXISTS "{SCHEMA}"')
         metadata.create_all(conn, checkfirst=True)

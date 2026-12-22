@@ -113,6 +113,8 @@ def pilot():
     if not cfg.features.allow_real_model:
         raise RuntimeError('需要显式开启真实模型')
     db = create_db(cfg)
+    if db.engine.url.database == 'judgment':
+        raise RuntimeError('旧版队列已停用，请使用 public 联调入口')
     base = require_env(cfg.business.base_url_env).rstrip('/')
     if base != 'http://127.0.0.1:18090':
         raise ValueError('仅允许本机模拟业务服务')

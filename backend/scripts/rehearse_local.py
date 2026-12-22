@@ -48,7 +48,9 @@ def main():
                     for schema, table in sorted(tables):
                         count = sql.SQL('SELECT count(*) FROM {}').format(sql.Identifier(schema, table))
                         print(schema, table, restored.execute(count).fetchone()[0])
-                    from migrate_judgment_public import stage
+                    from migrate_judgment_public import fingerprint, stage
+
+                    print('source data digest:', fingerprint(restored, sorted(tables)))
 
                     restored.execute('SET LOCAL search_path=pg_catalog')
                     stage(restored)

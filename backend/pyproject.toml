@@ -2,7 +2,15 @@
 name = "phase2-judgment-agent"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["agno[os,postgres]==3.3.5", "openai", "httpx", "pydantic>=2", "pydantic-settings", "uvicorn"]
+dependencies = [
+    "agno[os,postgres]==3.3.5",
+    "openai",
+    "httpx",
+    "pydantic>=2",
+    "pydantic-settings",
+    "uvicorn",
+    "pywin32>=308 ; sys_platform == 'win32'",
+]
 
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio", "ruff"]

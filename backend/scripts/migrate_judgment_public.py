@@ -20,6 +20,19 @@ PREFLIGHT = """SELECT current_database(),current_user,
  (SELECT count(*) FROM mock_business.judgment_wide WHERE tenant_id='demo' AND event_id='EVT-CORN-001' AND version='v1')"""
 
 
+def fingerprint(c, tables):
+    from psycopg import sql
+
+    c.execute("SET LOCAL TIME ZONE 'UTC'")
+    result = hashlib.sha256()
+    for schema, table in tables:
+        query = sql.SQL('SELECT to_jsonb(t)::text FROM {} t').format(sql.Identifier(schema, table))
+        rows = sorted(r[0] for r in c.execute(query))
+        result.update(repr((schema, table, rows)).encode())
+    result.update(repr(c.execute('SELECT last_value,is_called FROM phase2.run_event_event_id_seq').fetchone()).encode())
+    return result.hexdigest()
+
+
 def check_target(row):
     if row != ('judgment', 'deerflow', 0, 0, 27, 13):
         raise ValueError('目标冲突、未排空或源数据变化')

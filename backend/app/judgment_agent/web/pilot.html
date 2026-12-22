@@ -5,6 +5,22 @@
 <form class="row" id="search"><select id="recent" aria-label="运行历史"><option value="">最近运行</option></select><div><input id="rid" aria-label="运行编号" required pattern="run-[a-f0-9]{12}"> <button>查询</button></div><span id="status" role="status"></span><label><input style="width:auto" type="checkbox" id="full">完整流程（模拟报到，需授权）</label><button type="button" id="go">新建试运行</button></form><p id="error" role="alert"></p><article><aside id="nav"></aside><section id="detail"></section></article></main>
 <script>
 const $=id=>document.getElementById(id);
+if(document.querySelector('main[data-history]')){
+ const panel=document.createElement('section');$('search').before(panel);
+ panel.innerHTML=`<div class="row"><strong>千问 3.6 Plus · 开发库配置</strong><span role="status" id="connection">查询中</span></div><small>仅首次配置，密钥由当前 Windows 用户加密后存入 91。连接测试会产生模型费用，不启动研判。</small><div class="row"><input hidden type="password" autocomplete="off" aria-label="阿里云 MaaS API Key" placeholder="阿里云 MaaS API Key" maxlength="512" id="key91"><button hidden id="save91">加密保存</button><button disabled id="probe91">测试连接</button></div>`;
+ const key=$('key91'),save=$('save91'),probe=$('probe91'),msg=$('connection');
+ async function config(action=''){
+  if(action==='test'&&!confirm('向阿里云发送一次简短的千问请求，可能产生费用。继续吗？'))return;
+  const opts={headers:{'X-Pilot':'v3'}};
+  if(action){opts.method='POST';if(action==='save'){opts.headers['Content-Type']='text/plain';opts.body=key.value;key.value=''}}
+  save.disabled=probe.disabled=true;msg.textContent='处理中…';
+  try{const res=await fetch('/model'+(action?'/'+action:''),opts);const v=await res.json();if(!res.ok)throw Error(v.detail||'配置失败');if(action)return config();
+   const missing=v.connection_status==='MISSING';key.hidden=save.hidden=!missing;save.disabled=!missing;probe.disabled=missing;
+   msg.textContent=({MISSING:'未配置',UNTESTED:'已保存 · 未测试',PASS:'连接成功',FAIL:'连接失败'})[v.connection_status]+(v.last_test_at?' · '+new Date(v.last_test_at).toLocaleString():'');
+  }catch(e){msg.textContent=e.message+'，请刷新后核对';}
+ }
+ save.onclick=()=>config('save');probe.onclick=()=>config('test');config();
+}
 const labels={start:'事件建档',prepare:'并行准备',classify:'事件判别',graph_path:'影响路径',initial_judge:'走势初判',release_gate:'放行判断',human_confirm:'人工确认',split_topics:'拆题',analyst_units:'分析单元',assemble_forms:'表单汇合',cross_review:'交叉研判',check_card:'判断卡核对',revision_gate:'是否改卡',revise_card:'改卡',recheck_card:'复核',finalize_handoff:'交接'};
 let selected='classify',tab='输入输出',timer,serial=0,data;
 function add(el,tag,text,cls=''){let n=document.createElement(tag);n.textContent=text;n.className=cls;el.append(n);return n}
@@ -65,9 +81,11 @@ function draw(){
  }
 }
 async function recent(){const box=$('recent');try{const r=await fetch('/runs',{headers:{'X-Pilot':'v3'}});if(!r.ok)throw Error();const rows=await r.json();box.replaceChildren();add(box,'option','最近运行 · '+rows.length).value='';for(const row of rows)add(box,'option',new Date(row.created_at).toLocaleString('zh-CN')+' · '+row.run_id).value=row.run_id;box.disabled=false}catch{box.disabled=true;box.options[0].textContent='当前服务暂不支持历史列表'}}
-$('recent').onchange=e=>{if(e.target.value)load(e.target.value)};recent();
+const historyOnly=!!document.querySelector('main[data-history]');
+$('recent').onchange=e=>{if(e.target.value)load(e.target.value)};
+if(historyOnly){$('go').hidden=true;$('full').parentElement.hidden=true;recent().then(()=>{const id=location.hash.slice(1)||$('recent').options[1]?.value;if(id){$('recent').value=id;load(id)}else $('status').textContent='未取得历史运行'});}else recent();
 async function api(path,method='GET',full=false){let r=await fetch('/runs/'+encodeURIComponent(path)+(full?'?full=true':''),{method,headers:{'X-Pilot':'v3'}});if(!r.ok){const err=await r.json().catch(()=>({}));throw Error('请求失败 HTTP '+r.status+' · '+(err.detail||'请核对服务状态'))}return r.json()}
 async function load(id){clearTimeout(timer);let v=++serial;$('error').textContent='';try{let x=await api(id);if(v!==serial)return;data=x;localStorage.setItem('pilot-run',id);$('rid').value=id;let done=['completed','failed','cancelled','canceled'].includes(x.status);$('status').textContent=({completed:'已完成',failed:'执行失败',queued:'排队中',running:'运行中',pending:'等待入队'}[x.status]||x.status)+' · 尝试 '+(x.attempt||0);$('go').disabled=!done;draw();if(!done)timer=setTimeout(()=>load(id),2000)}catch(e){if(v!==serial)return;$('error').textContent=e.message;$('go').disabled=false;$('status').textContent='查询失败';$('nav').replaceChildren();$('detail').replaceChildren()}}
 $('search').onsubmit=e=>{e.preventDefault();load($('rid').value)};$('go').onclick=async()=>{const full=$('full').checked,slot=full?'full-request':'pilot-request';if(!confirm(full?'完整流程会多次调用千问产生费用，并写入模拟业务任务和分析表单，继续吗？':'调用真实千问并写入一条模拟业务记录，继续吗？'))return;$('go').disabled=true;clearTimeout(timer);serial++;try{let k=sessionStorage.getItem(slot)||crypto.randomUUID();sessionStorage.setItem(slot,k);let r=await api(k,'POST',full);sessionStorage.removeItem(slot);selected='start';tab='输入输出';recent();load(r.run_id)}catch(e){$('error').textContent=e.message;$('go').disabled=false}};
-load(location.hash.slice(1)||localStorage.getItem('pilot-run')||'run-989feb9e826a');
+if(!historyOnly)load(location.hash.slice(1)||localStorage.getItem('pilot-run')||'run-989feb9e826a');
 </script></html>

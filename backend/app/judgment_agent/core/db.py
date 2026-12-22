@@ -27,6 +27,8 @@ def create_db(config: AppConfig) -> Db:
 
 
 def create_schema(db: Db) -> None:
+    if db.engine.url.database == 'judgment':
+        raise RuntimeError('旧版初始化已停用，请使用 public 联调入口')
     with db.engine.begin() as conn:
         conn.exec_driver_sql(f'CREATE SCHEMA IF NOT EXISTS "{SCHEMA}"')
         upgrade_schema(conn)
