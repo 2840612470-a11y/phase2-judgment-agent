@@ -20,6 +20,21 @@ if(document.querySelector('main[data-history]')){
   }catch(e){msg.textContent=e.message+'，请刷新后核对';}
  }
  save.onclick=()=>config('save');probe.onclick=()=>config('test');config();
+ const view=document.createElement('section');panel.after(view);view.style.margin='16px 0';
+ const top=add(view,'div','','row');add(top,'h2','V1.4 · 流程预检');const refresh=add(top,'button','重新预检');
+ const info=add(view,'div',''),tree=add(view,'details','');
+ async function inspectFlow(){
+  refresh.disabled=true;info.textContent='读取 91 配置…';tree.replaceChildren();
+  try{
+   const r=await fetch('/v14/preview',{headers:{'X-Pilot':'v3'}});const v=await r.json();if(!r.ok)throw Error(v.detail||'读取失败');
+   info.replaceChildren();add(info,'p',v.flow.flow_name+' · '+v.flow.status+' · '+v.nodes.length+' 个节点 · 配置预览，未执行');
+   add(info,'p',v.blockers.join(' / ')||'基础配置检查通过，尚未运行').style.color='#9b4800';
+   const people=add(info,'div','','row');for(const a of v.people)add(people,'small',`${a.name} · V${a.version??'—'} · ${a.enabled?'启用':'停用'} · ${a.model_ref||'未绑定'}`);
+   add(tree,'summary','展开流程树，点击节点查看输入、输出与配置来源');
+   for(const item of v.nodes){const entry=add(tree,'details','');entry.style.marginLeft=(item.depth*18)+'px';const title=add(entry,'summary',`${item.slot==='else_steps'?'否则：':item.slot==='choices'?'分支：':''}${item.node_name} · ${item.node_type}`);title.style.padding='5px';add(entry,'small',item.remark);add(entry,'pre',JSON.stringify({节点:item.node_code,装配来源:item.binding,执行契约:item.contract},null,2))}
+  }catch(e){info.textContent='预检失败：'+e.message}finally{refresh.disabled=false}
+ }
+ refresh.onclick=inspectFlow;inspectFlow();
 }
 const labels={start:'事件建档',prepare:'并行准备',classify:'事件判别',graph_path:'影响路径',initial_judge:'走势初判',release_gate:'放行判断',human_confirm:'人工确认',split_topics:'拆题',analyst_units:'分析单元',assemble_forms:'表单汇合',cross_review:'交叉研判',check_card:'判断卡核对',revision_gate:'是否改卡',revise_card:'改卡',recheck_card:'复核',finalize_handoff:'交接'};
 let selected='classify',tab='输入输出',timer,serial=0,data;

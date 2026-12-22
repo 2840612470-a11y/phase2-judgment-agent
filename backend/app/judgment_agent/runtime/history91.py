@@ -36,6 +36,17 @@ def connect(write=False):
                            options='-c statement_timeout=8000 -c default_transaction_read_only=' + ('off' if write else 'on'))
 
 
+@app.get('/v14/preview')
+def preview_config():
+    from judgment_agent.core.public_config import preview
+
+    with connect() as c:
+        try:
+            return safe(preview(c))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+
 @app.get('/model')
 def model():
     with connect() as c:
@@ -88,7 +99,7 @@ async def local(request: Request, call_next):
 def page():
     html = (ROOT.parents[1] / 'web' / 'pilot.html').read_text(encoding='utf-8')
     return HTMLResponse(html.replace('<main>', '<main data-history>')
-                        .replace('V3 联调', '91 历史回放').replace('V3　/　研判联调', '91　/　V3 历史回放')
+                        .replace('V3 联调', 'V1.4 预检与历史回放').replace('V3　/　研判联调', '91　/　V1.4 预检与历史回放')
                         .replace('新建运行会产生模型费用。前三环节写演示宽表，完整流程写模拟任务与表单，不发布报告。',
                                  '只读 · 仅展示已完成的前三环节。未启动新任务，不产生费用。'))
 
