@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: CFG-01 按租户加载并冻结配置
-系统 MUST 从 PostgreSQL 按可信租户和流程版本解析模型、Agent、提示词、规则、能力与节点映射。首次运行固定版本快照，部署文件只管理环境参数和凭证引用。
+系统 MUST 按可信租户和流程版本从 PostgreSQL 解析模型、Agent、提示词、能力与节点映射，从所属业务模块读取规则。受理时固定运行快照，报到和分派时追加本轮实际名单与计划，不改写原快照。部署文件只管理环境参数及基础设施凭证引用，产品模型凭证从数据库受控读取。
 
 #### Scenario: 重复导入与版本切换
 - **WHEN** 同一租户重复导入相同演示种子，启动 EVT-CORN-001 后再发布更换模型、提示词、工具与合法分支结构的版本
@@ -35,14 +35,14 @@
 
 #### Scenario: 仅接受原生编排并保留备注
 - **WHEN** 初始化、重复迁移或发布编排
-- **THEN** 主表不含 entry、edges、format_version，节点表不含 handler_key、format_version；保留 position 还原同级顺序。拒绝旧图配置，不再启动旧执行链。七表均支持可空 remark，种子不覆盖人工备注，备注不进入 Prompt 或执行摘要
+- **THEN** 主表不含 entry、edges、format_version，节点表不含 handler_key、format_version；保留 position 还原同级顺序。拒绝旧图配置，不再启动旧执行链。节点仅保留 tenant_id、flow_code、version、node_code、node_name、node_type、parent_code、slot、position、config、contract、remark。node_name 用于展示，remark 简述输入、职责、去向；八表均支持可空 remark，种子不覆盖人工备注，备注不进入 Prompt 或执行摘要
 
 ### Requirement: CFG-07 单一 public 存储与迁移验收
-平台 MUST 将本项目数据库对象统一至 judgment.public。配置仅用 model、agent、agent_version、capability、capability_version、orchestration、orchestration_node；原生执行仅用 agno_jobs、agno_runs、agno_sessions、agno_schema_versions。开发联调另用 judgment_wide，正式业务由 Java 接管。
+平台 MUST 将本项目数据库对象统一至 judgment.public。配置仅用 model_credential、model、agent、agent_version、capability、capability_version、orchestration、orchestration_node；原生执行仅用 agno_jobs、agno_runs、agno_sessions、agno_schema_versions。开发联调另用 judgment_wide，正式业务由 Java 接管。
 
 #### Scenario: 联调及正式初始化
 - **WHEN** 空库初始化、重复启动、运行并恢复流程
-- **THEN** 本项目联调共 12 张表，正式环境不依赖 Demo 表，共 11 张；不得创建 flow_run、flow_job、flow_wait、run_event、dry_draft 或同用途替代表，不再依赖 phase2、phase2_native、mock_business；不得改动无关对象
+- **THEN** 本项目联调共 13 张表，正式环境不依赖 Demo 表，共 12 张；不得创建 flow_run、flow_job、flow_wait、run_event、dry_draft 或同用途替代表，不再依赖 phase2、phase2_native、mock_business；不得改动无关对象
 
 #### Scenario: 从开发库迁移并验证回退
 - **WHEN** 完成可恢复备份及隔离恢复演练，暂停受理并确认无在途作业后切换
@@ -50,7 +50,29 @@
 
 #### Scenario: 动态角色与试点范围
 - **WHEN** 分别受理前三环节和完整 V3 试点
-- **THEN** 按选定范围冻结配置，完整范围包含六个静态角色和两名候选分析师的精确版本；仅未核验单元可创建分析实例，未知回执须阻断。恢复不得改用最新配置或恢复已撤销权限
+- **THEN** 按选定范围冻结配置，普通阶段从模块规则装配，不强制建立产品角色。完整链在报到阶段核实启用名单及实际版本；仅确认未提交且无可复用结果的单元可新建分析实例，未知回执须阻断。技术恢复不得改用最新配置或恢复已撤销权限
+
+### Requirement: CFG-09 数据库凭证和模型调用
+系统 MUST 从 model_credential 受控读取页面配置的服务地址、接口格式与加密密钥，按稳定模型记录编号关联 model，隔离系统和个人凭证。主密钥独立托管，不得把明文密钥写入快照、页面回包、日志或种子。
+
+#### Scenario: 共用凭证和并发维护
+- **WHEN** 两个模型共用凭证，管理员修改连接地址、接口格式或密钥，或并发添加同一凭证下的同一厂商模型 ID
+- **THEN** 所有关联模型连接状态重置为未测试；只改描述不重置。有模型引用时拒绝删除凭证。重复新增仅一次成功。同范围别名唯一，修改别名不改规则绑定编号，历史保留调用时名称
+
+#### Scenario: 动态调用和轮换
+- **WHEN** 业务规则选用系统模型，或有人请求使用他人凭证、个人模型、未准入端点或不支持的参数
+- **THEN** 仅允许获授权的系统模型，按接口格式实际传递白名单推理参数。个人模型仅本人添加和测试。非法请求在外呼前拒绝；凭证轮换后重新核验授权与目标，禁止使用失效密钥或把旧快照发送到变化后的未核实端点。不能安全恢复时阻断并记录原因
+
+### Requirement: CFG-10 模块规则与分析师分别装配
+平台 MUST 用唯一权威来源解析阶段配置，不将产品 AGENT 库作为所有模型步骤的必经入口。
+
+#### Scenario: 普通步骤无产品分析师记录
+- **WHEN** Java 按可信租户、模块、阶段和规则版本提供模型记录编号、适用的资源引用及阶段参数，或返回缺项、错误版本、跨租户数据
+- **THEN** 事件理解、图谱传导、走势初判按类型加载事件库只读资源，拆题及交叉研判按规则选择模型与提示词版本；不复制到节点或按名称猜测。规则不完整时在推理前拒绝并定位字段。不得通过资源接口改写、停用或删除事件库只读资源
+
+#### Scenario: 分析师版本和授权
+- **WHEN** 在同一租户同一品类配置市场、政策、数据、技术分析师，或为同一类型重复创建
+- **THEN** 同品类同类型只允许一位，新建 v1 可未配齐且停用，启用前校验模型和挂载资源。执行按本人版本加载工作方式、模型、Skill、插件及模板；查旁证先查资讯存档，快评禁止联网，研判须挂载联网 Skill 且获授权才可访问准入来源
 
 ### Requirement: CFG-08 原生运行存储与联调追踪
 平台 MUST 以 Agno 原生作业、运行和会话为执行依据。作业 payload 保存冻结输入与配置，会话 session_data 长期保存快照及摘要，运行 metadata 关联租户、用户、事件、请求号及编排版本。使用原生 HumanReview 和原作业继续机制，不自建审核队列。
