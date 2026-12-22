@@ -55,3 +55,22 @@ def test_cleanup_rechecks_marker(monkeypatch, fixture):
     conn.exec_driver_sql.assert_called_once()
     assert conn.exec_driver_sql.call_args.args[0].startswith("SELECT")
     store.seed_business.assert_not_called()
+
+
+def test_cleanup_rejects_unrelated_metadata():
+    from sqlalchemy import MetaData, Table
+
+    engine = MagicMock()
+    conn = engine.begin.return_value.__enter__.return_value
+    conn.engine.url = make_url(DSN)
+    conn.exec_driver_sql.return_value.one.return_value = (
+        "127.0.0.1", 55432, "judgment_test", "judgment_test", "judgment_test", "isolated"
+    )
+    from sqlalchemy.dialects.postgresql import dialect
+
+    conn.dialect = dialect()
+    unrelated = MetaData(schema="public")
+    Table("unrelated", unrelated)
+    with pytest.raises(ValueError, match="未登记"):
+        conftest._clear_tables(engine, unrelated)
+    assert not any(c.args[0].startswith("TRUNCATE") for c in conn.exec_driver_sql.call_args_list)

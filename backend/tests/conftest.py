@@ -56,7 +56,21 @@ def _db():
 def _clear_tables(engine, tables):
     with engine.begin() as conn:
         check_test_connection(conn)
-        names = ", ".join(conn.dialect.identifier_preparer.format_table(t) for t in tables.sorted_tables)
+        if tables is metadata:
+            from judgment_agent.core import tables as core
+
+            allowed = (*core.CONFIG_TABLES, core.flow_run, core.flow_job, core.flow_wait,
+                       core.run_event, core.dry_draft)
+        else:
+            from demo.business_service import store
+
+            if tables is not store.metadata:
+                raise ValueError("未登记的测试元数据")
+            allowed = (store.wide, store.event, store.baseline, store.task, store.task_form,
+                       store.write_receipt)
+        if set(tables.tables.values()) != set(allowed):
+            raise ValueError("未登记的测试表，拒绝清理")
+        names = ", ".join(conn.dialect.identifier_preparer.format_table(t) for t in allowed)
         conn.exec_driver_sql(f"TRUNCATE TABLE {names} RESTRICT")
 
 
