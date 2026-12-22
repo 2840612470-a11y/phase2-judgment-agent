@@ -45,6 +45,8 @@ def test_write_then_independent_readback(business):
                                     unit_key="v1:1:data_1", fields=fields,
                                     idempotency_key="idem-1")
     assert receipt["receipt_id"] == "idem-1" and client.write_requests == 1
+    assert client.lookup_receipt('idem-1') == receipt
+    assert client.lookup_receipt('absent') is None
     assert client.verify_write(task_id=task["task_id"], business_version="v1",
                                unit_key="v1:1:data_1", expected_fields=fields) is True
     wrong = dict(fields, summary="不一致")

@@ -59,15 +59,42 @@ def test_native_analysis_chain(monkeypatch):
             return StepOutput(content=value)
         return Step(name=name, executor=give)
 
-    async def run():
+    async def run(ctx=ctx, limit=None):
+        sink = ctx.sink
         wf = assemble_agents(frozen, snapshot_digest(frozen), key, allowed_skills=set(), allowed_tools=set(),
                              allow_offline_test=True, rule_context=ctx, run_id='r', user_id='ops', config=AppConfig(),
-                             grants=frozenset(), receipt_lookup=sink.lookup, analysis_limit=asyncio.Semaphore(4))
+                             grants=frozenset(), receipt_lookup=sink.lookup, analysis_limit=limit or asyncio.Semaphore(4))
         steps = [step('ensure_task', {'task_id': 'T', 'business_version': 'v1'}),
                  step('read_baseline', {'baseline': {'split_limit': 5}}),
                  step('split_topics', {'topics': [{'topic_no': i} for i in range(1, 6)]}), *wf.steps]
         return await Workflow(name='chain', steps=steps, telemetry=False).arun('event', stream=False)
 
+    from dataclasses import replace
+
+    from judgment_agent.models.offline import OfflineModel
+
+    active = peak = 0
+    invoke = OfflineModel.ainvoke
+
+    async def measure(self, *args, **kwargs):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0.02)
+            return await invoke(self, *args, **kwargs)
+        finally:
+            active -= 1
+
+    async def concurrent():
+        limit = asyncio.Semaphore(4)
+        return await asyncio.gather(*(run(replace(ctx, sink=Sink()), limit) for _ in range(2)))
+
+    with monkeypatch.context() as local:
+        local.setattr(OfflineModel, 'ainvoke', measure)
+        assert all(r.content['units'] == 5 for r in asyncio.run(concurrent()))
+        assert peak == 4 and len(calls) == 10 and active == 0
+    calls.clear()
     for _ in range(2):
         result = asyncio.run(run())
         assert result.content['units'] == 5 and len(result.content['form']) == 8

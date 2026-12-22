@@ -52,7 +52,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     def session() -> Session:
         return Session(get_engine())
 
-    from demo.business_service.store import wide, EVENT_FIELDS, WIDE_FIELDS
+    from demo.business_service.store import EVENT_FIELDS, WIDE_FIELDS, wide
     from sqlalchemy.dialects.postgresql import insert
 
     def scope(actor, rid):
@@ -102,7 +102,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
                 if previous['after'] != delta:
                     raise HTTPException(409, '重复写入内容不一致')
                 return previous
-            change = dict(node=node, unit=unit, columns=list(values), after=delta, seq=len(changes)+1)
+            change = {"node": node, "unit": unit, "columns": list(values), "after": delta, "seq": len(changes)+1}
             s.execute(wide.update().where(where).values(**values, changes=changes+[change]))
             return change
 
@@ -110,7 +110,7 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     def arrivals(event_id: str, actor: ActorDep):
         if actor.tenant_id != 'demo' or event_id != 'EVT-CORN-001':
             raise HTTPException(404, '未找到样例')
-        return dict(event_id=event_id, tonnes=2380, change_pct=-12, source='SYNTHETIC')
+        return {"event_id": event_id, "tonnes": 2380, "change_pct": -12, "source": 'SYNTHETIC'}
 
     @app.get("/demo/events/{event_id}")
     def read_event(event_id: str, actor: ActorDep):
@@ -171,6 +171,17 @@ def create_app(engine: Engine | None = None) -> FastAPI:
                                        business_version=business_version)
             s.commit()
         return result
+
+    @app.get('/demo/receipts/{key}')
+    def receipt_lookup(key: str, actor: ActorDep):
+        from demo.business_service.store import write_receipt
+
+        if not actor.roles.intersection({'business', 'operator'}):
+            raise HTTPException(status_code=403, detail='forbidden')
+        with session() as s:
+            row = s.execute(select(write_receipt.c.response).filter_by(
+                tenant_id=actor.tenant_id, idempotency_key=key)).one_or_none()
+        return {'status': 'absent'} if row is None else {'status': 'committed', 'receipt': row.response}
 
     @app.post("/demo/field-updates")
     def field_updates(body: dict, actor: ActorDep):

@@ -257,7 +257,18 @@ def pilot():
                                          user_id='ops', deserialize=False) or {}
         native = next((r for r in session_data.get('runs') or [] if r.get('run_id') == rid), {})
         frozen = row.snapshot['definition']
+        wide = None
+        if re.fullmatch(r'run-[a-f0-9]{12}', rid) and row.status == 'verified':
+            try:
+                saved = business('/demo/preview/' + rid)
+                if (saved.get('run_id') == rid and saved.get('tenant_id') == 'demo'
+                        and saved.get('event_id') == row.snapshot['event']['event_id']):
+                    wide = safe(saved)
+            except (httpx.HTTPError, ValueError):
+                pass  # Historical execution data remains available during a business outage.
         return {'run_id': rid, 'status': status, 'attempt': job.get('attempt'), 'input': safe(row.snapshot['event']),
+                'wide': wide, 'review': safe(native.get('step_requirements') or []),
+                'error': safe(job.get('error')) if status == 'failed' else None,
                 'trace': safe(row.state['trace']), 'agents': {k: describe_mounts(v) for k, v in frozen['agents'].items()},
                 **run_view(frozen, native)}
 

@@ -36,7 +36,7 @@ class BusinessHttpClient:
 
     def preview_update(self, rid, node, unit, result):
         path = f'/demo/preview/{rid}'
-        change = self._request('POST', path, json_body=dict(node=node, unit=unit, result=result))
+        change = self._request('POST', path, json_body={"node": node, "unit": unit, "result": result})
         row = self._request('GET', path)
         if node == 'analyst_units':
             actual = {unit:(row.get('analyses') or {}).get(unit)}
@@ -79,6 +79,16 @@ class BusinessHttpClient:
         return self._request("POST", "/demo/field-updates", write=True, json_body={
             "task_id": task_id, "business_version": business_version, "unit_key": unit_key,
             "fields": fields, "idempotency_key": idempotency_key})
+
+    def lookup_receipt(self, key: str) -> dict | None:
+        data = self.http_get(f'/demo/receipts/{key}')
+        if data == {'status': 'absent'}:
+            return None
+        if isinstance(data, dict) and data.get('status') == 'committed':
+            receipt = data.get('receipt')
+            if isinstance(receipt, dict) and receipt.get('receipt_id') == key:
+                return receipt
+        raise BusinessHttpError('回执状态不明或标识不符')
 
     def read_form(self, task_id: str, *, business_version: str) -> dict:
         return self._request("GET", f"/demo/tasks/{task_id}/form")

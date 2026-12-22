@@ -22,7 +22,7 @@ function draw(){
  b.onclick=()=>{selected=item.name;draw()}});
  add(d,'small',[x.name,x.role,x.agent?.model?.model_id].filter(Boolean).join('　/　'));add(d,'h2',labels[x.name]||x.name);
  if(x.name==='graph_path')add(d,'p','图谱为本地合成路径，不代表外部图谱查询。');
- const tabs=add(d,'nav','');for(const key of ['输入输出','角色与 Prompt','工具调用','字段回填','运行指标','事件原文']){const b=add(tabs,'button',key,key===tab?'active':'');b.onclick=()=>{tab=key;draw()}}
+ const tabs=add(d,'nav','');for(const key of ['输入输出','角色与 Prompt','工具调用','字段回填','运行指标','事件原文','业务宽表','八组表单','分析单元','异常与审核']){const b=add(tabs,'button',key,key===tab?'active':'');b.onclick=()=>{tab=key;draw()}}
  function block(title,v){add(d,'small',title);add(d,'pre',v==null?'本次未记录':typeof v==='string'?v:JSON.stringify(v,null,2))}
  if(tab==='输入输出'){block(x.name==='start'?'建档输入':'原生记录 · 实际输入',x.name==='start'?data.input:x.input);if(x.name!=='start')block('Agno 执行输出',x.output);if(t)block('校验后写入字段',t.output)}
  if(tab==='角色与 Prompt'){block('冻结角色与已挂载能力',x.agent);block('配置指令 · 不含运行时追加内容',x.prompt);block('执行契约',x.contract)}
@@ -30,6 +30,29 @@ function draw(){
  if(tab==='字段回填'){block('业务写入',t?.output);if(t?.verified){const fold=add(d,'details','');add(fold,'summary',`回执 #${t.receipt} · 独立 GET 回读一致`,'ok');add(fold,'small','写入后重新查询的业务数据，不是第二次模型输出。');add(fold,'pre',JSON.stringify(t.readback,null,2))}else add(d,'p','无已核验回执')}
  if(tab==='运行指标')block('当前节点 · 耗时与 Token',Object.keys(x.metrics||{}).length?x.metrics:null);
  if(tab==='事件原文')block('运行事件 · 非节点输入',data.input);
+ const result=name=>nodes.find(y=>y.name===name)?.output;
+ const form=result('assemble_forms')?.form;
+ function fold(title,value){const el=add(d,'details','');add(el,'summary',title);add(el,'pre',JSON.stringify(value,null,2)??'本次未记录')}
+ if(tab==='业务宽表'){
+   if(!data.wide)add(d,'p','本次未取得宽表，历史回执请查看「字段回填」。');
+   else {const {changes,...row}=data.wide;block('业务服务当前值 · 非写入时快照',row);(changes||[]).forEach((v,i)=>fold(`变更 ${i+1} · ${v.node||''}`,v))}
+ }
+ if(tab==='八组表单'){
+   const names={event:'事件',snapshot:'底数',task:'业务任务',topics:'拆题',analyst_plan:'分派计划',analyst_results:'分析结果',dispatch_log:'执行记录',evaluation:'评估'};
+   if(!form)add(d,'p','本次未记录表单汇合结果。');else for(const [key,title] of Object.entries(names))fold(`${title} · ${key}`,form[key]);
+ }
+ if(tab==='分析单元'){
+   const plan=result('plan_assignment')?.units||form?.analyst_plan, checked=result('analyst_units');
+   if(!Array.isArray(plan))add(d,'p','本次未记录分析计划。');else {
+     add(d,'p',`计划 ${plan.length} 个 · 核验 ${checked?.verified_units??'未知'} 个`);
+     for(const u of plan){const id=u.unit_key;fold(`题 ${u.topic_no} · ${u.analyst_id} / ${u.agent} · ${checked?.field_digests?.[id]?'已核验':'未记录核验'}`,{计划:u,结果:form?.analyst_results?.[id]??null})}
+   }
+ }
+ if(tab==='异常与审核'){
+   const failed=nodes.filter(y=>y.success===false);block('任务状态',data.status);if(data.error)block('作业异常',data.error);
+   if(!failed.length)add(d,'p','未记录明确的失败节点。');for(const y of failed){const b=add(d,'button','定位失败节点 · '+y.name);b.onclick=()=>{selected=y.name;tab='输入输出';draw()}}
+   block('放行决定',result('release_gate'));block('原生审核要求 · 只读',data.review?.length?data.review:null);
+ }
 }
 async function recent(){const box=$('recent');try{const r=await fetch('/runs',{headers:{'X-Pilot':'v3'}});if(!r.ok)throw Error();const rows=await r.json();box.replaceChildren();add(box,'option','最近运行 · '+rows.length).value='';for(const row of rows)add(box,'option',new Date(row.created_at).toLocaleString('zh-CN')+' · '+row.run_id).value=row.run_id;box.disabled=false}catch{box.disabled=true;box.options[0].textContent='当前服务暂不支持历史列表'}}
 $('recent').onchange=e=>{if(e.target.value)load(e.target.value)};recent();
