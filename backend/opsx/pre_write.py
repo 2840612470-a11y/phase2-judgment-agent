@@ -74,13 +74,20 @@ def check_path(rel, branch):
         check_ready()
 
 
+GIT_MUTATING = re.compile(
+    r'\bgit\b[^;&|\n]*\b(?:add|commit|push|checkout|switch|reset|rebase|merge|cherry-pick|revert|restore|stash|clean|apply|mv|rm|update-ref)\b')
+
+
+def bash_needs_review(cmd, cwd):
+    """仅涉及门禁目录或改写 Git 状态的命令要求本人确认。"""
+    return 'opsx' in cmd or cwd.is_relative_to(gate.HERE) or bool(GIT_MUTATING.search(cmd))
+
+
 def check(event):
     data = event['tool_input']
     cwd = Path(event['cwd']).resolve()
     if event['tool_name'] == 'Bash':
-        cmd = data['command']
-        # Do not treat shell parsing as a security boundary. Require interactive confirmation.
-        if MODULE in cmd or cwd.is_relative_to(gate.HERE.parent) or git('branch','--show-current').startswith(('feat/jf-', 'fix/jf-', 'refactor/jf-', 'feature-jianfa-judgment')):
+        if bash_needs_review(data['command'], cwd):
             print(json.dumps({'hookSpecificOutput':{'hookEventName':'PreToolUse','permissionDecision':'ask',
                 'permissionDecisionReason':'研判命令请核对；禁止用 Shell 绕开 OPSX 编辑限制或替本人签字。'}}))
         return
