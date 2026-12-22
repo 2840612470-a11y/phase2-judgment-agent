@@ -1,0 +1,108 @@
+# jf-agent-pipeline-demo｜V1.4 实施计划 · 2026-12-22
+
+依据 Tasks `b4e0dab8a996644e1a0835c83fdf80ca6222bad6`、Design `6c3ff6c4943bd52e50d396a70d08b9d6f3aff73f`。本版替代 12 月 20、21 日计划的执行顺序，不删除历史证据。任务编号对应 tasks.md 的主责岗位和 63 个场景；此文不是执行记录。
+
+## 开工条件与操作约定
+
+1. 本版本人验证、自评记录提交后，从仓库根执行 `backend/.venv/Scripts/python.exe -B backend/opsx/commit_gate.py auto`，仅在 feat/jf-agent-pipeline-demo、executing-plans 且工作区干净时开工。保持 Python 3.13、Agno 3.3.5；不改框架源码。记录起始 HEAD 和测试基线。
+2. 下列命令在 backend 目录用 Git Bash 执行，代码路径相对 app/judgment_agent，`../demo` 为独立模拟业务进程。默认不访问真实外部服务。数据库只允许 tests/conftest.py 验证的 JUDGMENT_TEST_DSN：127.0.0.1 显式端口、judgment_test 同名专库和账号、实际连接及 judgment.test_scope=isolated 一致。不得输出 DSN 或密钥。隔离条件不足则停止数据库用例，记录阻塞，不将跳过算绿。
+3. 每批按行实施：先在批末列出的测试文件新增或扩展断言，用同一命令取得预期失败；若存量已通过，记录回归结果，不人为破坏。导入错误、权限缺失不算有效红灯。再做最小改动、重跑本批及前置相关套件。批次合入前执行 Ruff 和 Git 差异检查；不得删测试掩盖失败。每批独立本地提交，登记任务号、测试名、失败原因、修复提交与结果，按实际证据勾选。失败停在本批，保留现场；代码回退以独立逆向提交为准，不覆盖他人改动，不自动推送。
+
+```bash
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_db_isolation.py tests/test_core_import_without_demo.py tests/test_implicit_contracts.py
+.venv/Scripts/python.exe -B -m ruff check app tests
+git diff --check
+```
+
+## A｜先保护数据库边界，再换配置结构
+
+- 1.1：先在 tests/conftest.py 和 test_db_isolation.py 加护栏，验证错库、缺标记或存在无关对象时不会误清理。改 core/tables.py、core/db.py，按 Design D2 显式初始化八张配置表，Agno 仅四张原生表，Demo 独立初始化 judgment_wide。禁止无差别建表或清空 public。空库、重复启动和恢复后按项目对象核对 12/13 表。
+- 1.2：改 core/seed.py、core/seed_data.py、core/snapshot.py，导入不含密钥，验证同值跳过、异值拒绝、备注不改摘要、发布并发及旧快照不变。先盘点旧表的直接导入者；同一变更内先迁移必需导入、切断旧入口再撤定义，不留假表或双读开关。涉及 E 批原生入口的最小解耦前移，不能保持可导入时不单独合入 A。
+
+```bash
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_db_isolation.py tests/test_core_db.py tests/test_seed.py tests/test_snapshot.py tests/test_core_import_without_demo.py
+```
+
+## B｜模型、资源与分析师配置
+
+- 2.1：新增 models/credentials.py，封装受控读取、KMS 解密边界及凭证修订校验。先用隔离测试替身模拟旧连接测试延迟返回、并发别名冲突、个人越权和密钥轮换；改地址、格式、密钥均重置关联测试，仅改描述不重置。真实 KMS 身份未落实不得标记生产接通。
+- 2.2：改 models/registry.py 的 build_model 和 models/maas.py，实际请求捕获核验白名单参数、角色映射、超时和 SDK 零隐式重试。模型使用稳定记录号；拒绝未准入目标和不安全的历史恢复，确认非法输入零外呼、真实失败不切离线。
+- 3.1：新增 validators/resources.py，修改 skills/resolver.py、tools/registry.py，按资源类型解析；测试路径逃逸、摘要不符、事件库只读保护和同资源不同用途。
+- 3.2：改 tools/mcp_client.py、tools/authz.py，实际可见范围取发现、白名单、角色、租户、用户交集。测试 25/23 夹具差集、恢复后撤权以及认证、网络、业务错误分类。
+- 4.1：在上述两条配置路径完成后改 agents/factory.py、workflows/assembly.py；验证同租户品类类型唯一、停用 v1、缺资源不可启用及快评禁网。本人版本按用途加载，不为普通阶段补产品分析师。
+
+```bash
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_models_registry.py tests/test_resource_access.py tests/test_skills_resolver.py tests/test_tools_registry.py tests/test_mcp_client.py tests/test_tools_authz.py tests/test_agents_factory.py
+```
+
+## C｜原生树、模块规则与运行快照
+
+- 5.1：改 core/flow_graph.py 校验 12 字段及六结构，移除旧图解析；拒绝跨版本父级、非法槽位、同级重复位置、环及未受信函数。验证中文展示名和备注不充当运行标识。
+- 5.2：改 workflows/assembly.py，按父级和槽位构造独享 Registry；严格试装、显式绑定会话库，验证同查询分别作为函数与 Tool。禁用配置源码，关键失败不静默继续。
+- 6.1：新增 tools/module_rules.py，按 D3.1 校验 Java 返回的租户、品类、阶段及规则版本；先用契约夹具覆盖普通步骤零产品角色、固定类型歧义和缺字段拒绝，再以 Java 实际响应签收。
+- 6.2：调整 freeze_agents 和 core/snapshot.py，分开冻结前三环节与完整链。核对模型修订、Prompt、Skill、候选及摘要，故意改资源后验证阻断；冻结不创建分析实例。
+- 6.3：改 validators/contracts.py 与 workflows/native_rules.py，测试 03 空数组、多事件、失败以及 08 数量、来源、枚举、置信度，04 分类独立读取。
+
+```bash
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_flow_graph.py tests/test_native_release.py tests/test_native_assembly.py tests/test_snapshot.py tests/test_validators.py
+```
+
+## D｜业务读写和试运行
+
+- 7.1：改 tools/business_http.py、../demo/business_service/app.py 和 store.py。以独立进程身份测试枚举操作、事件及底数读取、放行后并发建同一任务。C51 编码、来源、时间及单位由业务方确认，禁止将吨和元/吨混用。
+- 7.2：业务开发提供实际 contract；改 validators/contracts.py、validators/mapping.py，必填项、类型、来源和目标列整批校验；区分客户端零请求和业务端零变更。
+- 7.3：独立业务服务锁后按轮次、人、题局部合并值与回执。并发交错提交、丢失响应和同键异值分别验证三份结果不互盖、原键复用和 409。写后独立 GET，不以回显代替。
+- 7.4：改 runtime/dryrun.py 和装配入口，移除实写客户端，以原生会话合并拟写增量。无任务事件走完全程，实写计数零，跨运行不可见，前后业务回读相同。
+
+```bash
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_business_service_read.py tests/test_business_service_write.py tests/test_business_http.py tests/test_validators.py tests/test_dryrun.py
+```
+
+## E｜原生作业、放行与审核
+
+- 8.1：改 main.py、api/routes.py、runtime/native_jobs.py。先测并发同键、Session 提交后中断、入队后丢响应、Job 清理后复查和摘要篡改，再接 QueueWorker。只补确认从未投递的原 ID。核查 runtime 下 engine、executor、queue、worker、waits、dispatch、recovery 和 observability/events.py 的引用；先将仍有效的企业断言迁到原生测试，再移除只服务旧链的代码与表引用，保留 inventory、demo.py 行为。禁止按文件名整批删除。
+- 8.2：改 workflows/native_rules.py、runtime/native_jobs.py 的 review_job 和 full_workflow。判别与图谱并行，验证无关提前结束、95 自动、40 人审、拒绝和未知分支。暂停后重启，复查当前权限与原要求再 continue_job；存储失败零副作用，重复同值不重放，冲突拒绝。
+
+```bash
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_native_queue.py tests/test_native_review_trace.py tests/test_runtime_integrity.py tests/test_api_routes.py tests/test_demo.py
+```
+
+## F｜两轮并行、恢复和交接
+
+- 9.1：替换 workflows/native_rules.py 中 collect_reports 仅读取状态的逻辑，接 workflows/native_dispatch.py。EVT-CORN-001 每轮一次共享清单，四人各一次首次调用，每次最多 30 秒；核对事件 26 项、本人模型人设和规则 Prompt。测试缺少、无理由、越界、仅挂 MCP，按人写入后回读并冻结计划。
+- 9.2：扩展 bind_dispatch、dispatch_plan，政策 Q1、市场 Q1/Q2、数据 Q2/Q3、技术不参与，得到四组报到和五个独立单元。只给确认待执行者建 Agent；五个动作记录实际调用、时间及引用，不写成五节点。验证建任务截止时点、无数据、服务不可用和引用错配。先保留内部原生 Workflow 包装；直调 Parallel 未证明父 Run 持久化等价前不替换。
+- 10.1：接 Java 既有再试入口与 api/routes.py，验证任务版本、阶段、再试轮次去重。无人参与从报到再试，拆题复用底数，停用提示词不立即重试，定稿只重交接。原 Job 技术恢复不刷新版本。
+- 10.2：在模型、工具和分派边界注入超时、超步与响应丢失；核对默认 30 步、120 秒、额外两次重试，单元从首步重做。先查原键，确认未提交优先重送原值，未知或冲突阻断。
+- 10.3：先编写隔离多进程故障用例，待 11.2 接通后完成联合复验。审核恢复后在第 12 份提交、第 13 份未启动时强退，验证租约回收、旧代次失效、授权重入队。无工具样例只补第 13 份，模型入口/独立结果/汇合为 13/13/1。另投 100 个独立作业，分别采集作业和跨运行分析峰值，均不超过 4，全部终态可查。
+- 11.1：改 workflows/rules.py 和 native_rules.py，测试无贡献至少 20 字不计缺席、失败按人去重、整单阻断策略；全员失败暂不交接，未知不能算失败继续。
+- 11.2：按计划去重一次汇合，独立核实八组表单，评价可空不可缺。核对实际模型调用，全部成立不改卡，有异议仅第三轮改卡后校验格式和引用。最终只交接 READY_FOR_REPORT、published=false。
+
+```bash
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_native_dispatch.py tests/test_workflows_rules.py tests/test_native_analysis_chain.py
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_native_full_local.py tests/test_native_queue.py tests/test_native_review_trace.py
+```
+
+## G｜联调页与隔离迁移演练
+
+- 12.1：改 api/routes.py、runtime/native_view.py、observability/redact.py，验证同事件中英文对照、跨租户 404、只读操作 403、业务再试和运维恢复分权。落库前过滤秘密及敏感报文，响应再做白名单。
+- 12.2：改 web/pilot.html。浏览器实测刷新审核点、按人题和尝试展开、实际工具与挂载区分、12/13 缺项阻断。保留脱敏截图和运行号；静态页面测试不代替浏览器验收。
+- 13.1：拟新增 backend/scripts/migrate_judgment_public.py，默认只读生成对象、版本、摘要与映射清单；实施前先写 test_native_migration.py 的冲突及无损断言。只用获准备份在隔离目标恢复，逐版核对旧三 Schema、V3 草稿及 27 节点、历史 ID、原摘要、业务字段及回执。不生成虚假历史作业。
+- 13.2：隔离演练重复初始化、同名冲突、停写后指纹变化、提交前回滚、放流前整套恢复与放流后增量对账。保留逐键差异清单；备份不可恢复、映射不唯一或任何数据未覆盖均中止。
+
+```bash
+.venv/Scripts/python.exe -B -m pytest -q -ra tests/test_api_routes.py tests/test_observability.py tests/test_web_ui.py tests/test_native_migration.py tests/test_db_isolation.py
+```
+
+## H｜真实联验、全量回归与独立切换
+
+- 14.1：获得调用、数据和费用授权后，从联调页先跑 qwen3.6-plus 前三环节，再跑完整链。记录运行号、实际 Function Calling、读写回执、独立 GET、模型耗时及可用 token 指标。真实 Java、MCP 发现与 23 项授权、智汇、联网、浏览器分别登记，缺权限或连接失败如实阻塞，不切离线。隔离夹具不可当真实证据。
+- 14.2：在 backend 执行下列全量命令；在 openspec/changes/jf-agent-pipeline-demo/verify.md 按 63 个 Scenario 登记任务号、环境、测试名、结果、证据路径、跳过原因和未决项。联验失败不进切换。实施阶段完成后依次走本人验证、自评与 Verify，不自动归档。
+
+```bash
+.venv/Scripts/python.exe -B -m ruff check app tests
+.venv/Scripts/python.exe -B -m pytest -q -ra
+```
+
+仓库根执行 `openspec validate jf-agent-pipeline-demo --strict`、`git diff --check` 和 `git status -sb`。
+
+- 13.3：最后才申请 91 切换，计划审批不等于切换授权。需 14 通过、窗口及恢复责任人落实、停写排空、最终备份隔离恢复成功。锁内复查指纹，事务迁移，保持入口关闭直至原生查询、权限和业务回读通过。失败先停写，未放流切回已验证旧应用与数据；已放流先保全增量并对账，无法无损合并则前向修复。旧对象清理另批；未获授权保持未执行，不勾选。
