@@ -152,16 +152,16 @@ $('events').onclick=()=>{
  if(d.id){
   const passed=d.通过步数??d.步骤.filter(s=>s.记录?.status==='completed'&&s.记录?.校验==='通过').length;
   add(panel,'h2',`业务：${d.业务状态} · ${passed}/${d.步骤.length} 步通过`);
-  add(panel,'p',`队列作业：${labels[d.status]||d.status} · ${d.id}`,'code');
+  add(panel,'p',`${d.预演?'预演（无队列）':'队列作业'}：${labels[d.status]||d.status} · ${d.id}`,'code');
   const failed=d.步骤.find(s=>s.状态==='失败'||s.记录?.status==='failed');
   if(failed)add(panel,'p',`中止位置：${failed.步骤} · ${failed.记录?.校验||'请核对原生步骤记录'}`,'accent');
-  block('受理参数',d.受理参数,true);block('规则快照',d.规则快照,true);block('提示词摘要',d.提示词摘要,true);
+  block('受理参数',d.受理参数,true);block('规则快照',d.规则快照,true);if(d.预演)block('规则摘要',d.规则摘要);else block('提示词摘要',d.提示词摘要,true);
   for(const [i,s] of d.步骤.entries()){
    const x=s.记录, state=s.状态||labels[x?.status]||'暂无持久化记录';
    const box=add(panel,'details','');box.open=s===failed;
    add(box,'summary',`${i+1}. ${s.步骤} · ${state}${x?.duration_ms!=null?' · '+x.duration_ms+' 毫秒':''}`);
    if(!x){add(box,'p',state);continue}
-   for(const [label,value] of [['复用来源',x.复用来源],['实际输入',x.input],['处理说明',x.说明],['模型返回',x.模型返回],['校验结果',x.校验],['标准输出',x.output]]){
+   for(const [label,value] of [['复用来源',x.复用来源],['执行策略与模拟用量',x.预算],['实际输入',x.input],['处理说明',x.说明],['模型返回',x.模型返回],['校验结果',x.校验],['标准输出',x.output]]){
     if(value==null)continue;add(box,'h3',label);add(box,'pre',pretty(value));
    }
   }
@@ -173,9 +173,20 @@ $('events').onclick=()=>{
  start.onclick=async()=>{if(!confirm('将向已配置的真实模型发送事件与华泰提示词，调用会产生费用。仅调试，不写业务表。继续？'))return;
  const key='pending-event-'+eid.value,uuid=sessionStorage.getItem(key)||crypto.randomUUID();sessionStorage.setItem(key,uuid);start.disabled=true;eid.disabled=check.disabled=true;
  try{const res=await fetch(root+'/runs',{method:'POST',headers:{'Content-Type':'application/json','X-Pilot':'v3','X-Debug':'event-library'},body:JSON.stringify({request_id:uuid,flow_code:'event-library',event_id:eid.value,business_version:'v1'})});const job=await res.json();if(!res.ok)throw Error(job.detail||'受理失败');sessionStorage.removeItem(key);sessionStorage.setItem('event-run',job.id);if(ticket===seq){rid.value=job.id;query.click()}}catch(e){if(ticket===seq)$('error').textContent=e.message}finally{eid.disabled=check.disabled=false}};
+ if(document.documentElement.dataset.preview){
+  $('title').textContent='事件库 · 并行预演';$('note').textContent='合成事件 · 模拟 Java 和模型返回 · Agno 原生执行 · 不入队、不写库、不收费';
+  tree.replaceChildren();add(tree,'h3','玉米港口暂停卸货');add(tree,'p','SAMPLE-CORN · v1','code');
+  add(tree,'p','一次批取规则 → 按版本取事件 → 判别与图谱并行 → 条件初判 → 模拟去向');
+  const run=add(tree,'button','运行合成事件预演','node');
+  run.onclick=async()=>{run.disabled=true;try{await render(async()=>{const res=await fetch(root+'/preview',{method:'POST',headers:{'X-Pilot':'v3'}});const data=await res.json();if(!res.ok)throw Error(data.detail||'预演失败');return data})}finally{run.disabled=false}};
+  add(panel,'p','点击左侧运行。预演只使用合成样例，结果不持久化。红线 80 仅为测试值，不代表正式放行配置。','accent');return;
+ }
  add(panel,'p','先查询已有事件，核对 03 抽取字段。缺项不补造；可切换合成样例。查询步骤不会调用模型。','accent');
 };
-const initial=new URLSearchParams(location.search).get('trial')||location.hash.slice(1);if(location.hash==='#events'){
+const initial=new URLSearchParams(location.search).get('trial')||location.hash.slice(1);if(document.documentElement.dataset.preview){
+ for(const k of ['config','runs','catalog'])$(k).hidden=true;
+ $('events').click();
+}else if(location.hash==='#events'){
  const replayId=new URLSearchParams(location.search).get('event');
  if(/^event-[a-f0-9]{32}$/.test(replayId||''))sessionStorage.setItem('event-run',replayId);
  $('events').click();

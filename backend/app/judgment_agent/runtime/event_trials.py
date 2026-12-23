@@ -54,6 +54,27 @@ def read_event(client, eid, version):
     return event
 
 
+def freeze_parallel(body, client):
+    from judgment_agent.tools.module_rules import resolve_rules, STAGES
+    if body.resume_request_id:
+        raise ValueError('并行预演不接受旧版续跑')
+    request = body.model_dump(mode='json', exclude_none=True)
+    rules = resolve_rules(client.batch_rules, request, tenant='demo', category='corn',
+        keys=[('event_library', s) for s in STAGES['event_library']],
+        ceilings={'max_model_calls': 5, 'max_tool_calls': 10, 'max_retries': 2})
+    stages = {}
+    for (_, name), rule in rules.items():
+        raw = json.loads(rule.stage_json)
+        stages[name] = dict(version=rule.version, policy=rule.policy.model_dump(), origins=dict(rule.origins))
+        if name == 'release':
+            stages[name].update(matrix=raw['matrix'], redline=raw.get('redline'))
+        else:
+            stages[name]['model_ref'] = raw['model_ref']
+    snap = dict(request=request, snapshot_id=rules['event_library', 'release'].snapshot_id,
+                tenant_id='demo', category_id='corn', stages=stages, source='模拟 Java · 仅预演')
+    return {**snap, 'digest': snapshot_digest(snap)}
+
+
 def freeze_event(body, client, connect):
     rules = client.http_get('/demo/event-library/rules')
     with connect() as c:
@@ -142,6 +163,28 @@ def step_progress(status, records):
         business = {'queued': '排队中', 'pending': '等待执行', 'cancelled': '已取消',
                     'paused': '已暂停'}.get(status, '执行中')
     return {'步骤': steps, '业务状态': business, '通过步数': passed, '失败步骤': failures}
+
+
+def preview_router(client):
+    from uuid import uuid4
+    from judgment_agent.workflows.event_parallel import run_preview
+    router = APIRouter()
+
+    @router.post('/api/event-library/preview')
+    async def preview(request: Request):
+        if (request.headers.get('origin') != 'http://' + request.headers['host'] or
+                request.headers.get('x-pilot') != 'v3' or 'x-demo-write' in request.headers):
+            raise HTTPException(403)
+        body = EventRequest(request_id=uuid4(), event_id='SAMPLE-CORN', business_version='v1',
+                            flow_code='event-library')
+        try:
+            snap = await asyncio.to_thread(freeze_parallel, body, client)
+            return safe(await run_preview(snap, client))
+        except BusinessHttpError as exc:
+            raise HTTPException(503, '模拟业务服务不可用') from exc
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(409, '规则或快照不符合预演契约') from exc
+    return router
 
 
 def event_routes(client, connect, store, worker, get_job, deployment):

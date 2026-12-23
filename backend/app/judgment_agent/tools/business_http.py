@@ -60,6 +60,9 @@ class BusinessHttpClient:
             raise BusinessHttpError('宽表回读不一致')
         return dict(change, verified=True)
 
+    def batch_rules(self, request: dict) -> dict:
+        return self._request('POST', '/demo/internal/module-rules/batch-resolve', json_body=request)
+
     def http_get(self, path: str) -> dict:
         import re
         if not re.fullmatch(r'/demo/(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_-]+', path):

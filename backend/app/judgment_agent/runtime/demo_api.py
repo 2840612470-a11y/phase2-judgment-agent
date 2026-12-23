@@ -43,6 +43,38 @@ def connect(write=False):
                            options='-c statement_timeout=8000 -c default_transaction_read_only=' + ('off' if write else 'on'))
 
 
+def preview_app():
+    """仅本机合成事件预演，不挂载 PG、付费入口、Worker 或业务写路由。"""
+    import secrets
+    from contextlib import asynccontextmanager
+    from demo.business_service.public_api import routes
+    from judgment_agent.runtime.event_trials import preview_router
+    from judgment_agent.tools.business_http import BusinessHttpClient
+    token = secrets.token_urlsafe(32)
+    client = BusinessHttpClient('http://127.0.0.1:18795', token, pilot=True)
+
+    @asynccontextmanager
+    async def lifespan(application):
+        try:
+            yield
+        finally:
+            client.close()
+
+    application = FastAPI(openapi_url=None, lifespan=lifespan)
+    application.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1'])
+    application.middleware('http')(local)
+    for route in routes(None, token).routes:
+        if route.path in ('/demo/internal/module-rules/batch-resolve', '/demo/events/{event_id}/versions/{version}'):
+            application.router.routes.append(route)
+    application.include_router(preview_router(client))
+
+    @application.get('/')
+    def preview_home():
+        html = page().body.decode('utf-8')
+        return HTMLResponse(html.replace('data-api="/api"', 'data-api="/api" data-preview="yes"', 1))
+    return application
+
+
 def trial_app():
     import secrets
 

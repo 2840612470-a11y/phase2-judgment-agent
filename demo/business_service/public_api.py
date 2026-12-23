@@ -47,6 +47,44 @@ def routes(connect, token):
                 'matrix': {'高风险': ['进研判并出快评', '进研判'], '中风险': ['进研判', '不研判'],
                            '低风险': ['不研判', '不研判']}}
 
+    @router.post('/internal/module-rules/batch-resolve')
+    def batch_rules(body: dict):
+        from judgment_agent.tools.module_rules import STAGES, FUNCTIONS
+        from uuid import UUID
+        try:
+            UUID(str(body.get('request_id')))
+        except ValueError as exc:
+            raise HTTPException(422) from exc
+        eid = body.get('event_id')
+        if eid not in (SCOPE[1], 'SAMPLE-CORN') or body.get('business_version') != 'v1':
+            raise HTTPException(404)
+        allowed = {'event-library': {'event_library'}, 'corn-judgment': set(STAGES)}
+        flow, scopes = body.get('flow_code'), body.get('scopes')
+        if not isinstance(flow, str) or not isinstance(scopes, list) or not scopes:
+            raise HTTPException(422)
+        rules, modules, seen = event_rules(), [], set()
+        for scope in scopes:
+            if not isinstance(scope, dict):
+                raise HTTPException(422)
+            module, names = scope.get('module'), scope.get('stages')
+            if (not isinstance(module, str) or module not in allowed.get(flow, set()) or module in seen
+                    or not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names)
+                    or len(set(names)) != len(names) or not set(names) <= STAGES[module]):
+                raise HTTPException(422)
+            seen.add(module)
+            rows = []
+            for name in names:
+                row = {'stage': name}
+                if name == 'release':
+                    row.update(matrix=rules['matrix'], redline=80 if eid == 'SAMPLE-CORN' else None)
+                elif name not in FUNCTIONS | {'report', 'analysis'}:
+                    row['model_ref'] = rules['model_ref']
+                rows.append(row)
+            modules.append(dict(module=module, version='demo-2', stages=rows,
+                                execution_policy={'max_retries': rules['retries'], 'max_model_calls': 5}))
+        return dict(tenant_id='demo', category_id='corn', event_id=eid, business_version='v1',
+                    snapshot_id='demo-2:' + eid, modules=modules)
+
     @router.get('/events/{event_id}/versions/{version}')
     def event_detail(event_id: str, version: str):
         if version != SCOPE[2] or event_id not in (SCOPE[1], 'SAMPLE-CORN'):
