@@ -1,5 +1,13 @@
 # jf-agent-pipeline-demo｜V1.4 实施计划 · 2026-12-22
 
+## 2026-12-23 设计 v4.1 增量执行顺序
+
+先写失败用例，再实现，逐批回归。以 `backend/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider backend/tests/test_module_rules.py backend/tests/test_event_library.py` 为首批命令（仓库根，PYTHONPATH 包含 backend/app 与根目录），不连接开发库。
+
+1. `core/execution_policy.py`、`tools/module_rules.py`：策略优先级、严格字段、批次范围与覆盖、身份验证。先离线测试，后接 `demo/business_service/public_api.py` 与 `runtime/event_trials.py`。新版本冻结，旧版只按原摘要回放。
+2. `workflows/event_library.py`：聚合判别输出与独立图谱并行；验证逆序完成、零历史、缺图、低置信、六格矩阵和走势失败重试。工具与模型调用前预算预占，恢复不得新增额度。
+3. `web/pilot.html`、`runtime/native_view.py`：两种编号回放、原生结果与准备证据分层、拒绝泄漏。复跑七组基线后，隔离库验证并发、恢复及回滚，再按授权独立版本实跑；未取证项目保持未完成。
+
 依据 Tasks `b4e0dab8a996644e1a0835c83fdf80ca6222bad6`、Design `6c3ff6c4943bd52e50d396a70d08b9d6f3aff73f`。本版替代 12 月 20、21 日计划的执行顺序，不删除历史证据。任务编号对应 tasks.md 的主责岗位和 63 个场景；此文不是执行记录。
 
 ## 开工条件与操作约定
