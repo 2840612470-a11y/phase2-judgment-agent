@@ -404,6 +404,111 @@ Python 每次新 Workflow 按授权范围一次批取 Java 规则，冻结阶段
 
 验收覆盖两类身份正反例、跨租户、重复迁移、旧查询隔离、12 位身份及版本清单、两棵树逐节点差异、缺规则与草稿阻断、动态分工、撤权恢复、重复提交、事务回滚及业务回读。正式 Java 规则目录、阶段资源筛选契约、图谱逻辑和人工审核适配仍待确认。设计确认不等于授权执行 DDL、发布、收费或正式业务写入。
 
+### D13 唯一开发草稿 V5、完整节点交接与 Java 调用（2026-12-23 重开）
+
+本节优先于 D10～D12 及旧迁移说明中冲突的版本策略和本机接口约定。D12 的 V2、V4 迁移是已完成的历史基线，不重新创建旧草稿。保留事件判别、图谱传导、走势初判三个独立 Agent。后续研判和报告交接与事件模块使用同一棵树。只调某一模块不会删减交给页面的编排快照。
+
+适用范围为 91 开发库 demo / corn-judgment / V5 草稿。保留原版本号并更换编排摘要。新运行使用新摘要，历史记录按原快照回放，不把新增节点补成历史实绩。
+
+#### 页面顶部仅展示两个接口
+
+当前本机路由为 POST /api/event-live/runs 和 GET /api/event-live/runs/{key}。提交仅接受 request_id、flow_code、version、event_id、business_version，返回 id 和 status。查询可用运行号或原请求 UUID。当前未接入正式服务，不能把本机 Origin 和 X-Pilot 校验用作 Java 身份认证。
+
+##### 1　Java 发起工作流
+
+拟用 POST /api/v1/workflow-runs，走服务鉴权。以下仅为契约示例，无实际提交。
+
+```json
+{
+  "request_id": "602f15a9-a771-4cdb-b0ec-c909fd06cf95",
+  "tenant_id": "demo",
+  "flow_code": "corn-judgment",
+  "version": 5,
+  "event_id": "EVT-CORN-001",
+  "business_version": "v1"
+}
+```
+
+tenant_id 必须与认证主体的授权租户一致。version 是编排版本，business_version 是事件版本。正式环境仅允许已发布版本，草稿使用隔离调试入口。服务通过授权的 Java 接口读取事件和业务规则，调用方不能传入任意工具地址、模型密钥或越权数据。
+
+受理成功返回 HTTP 202，含 run_id、request_id、status、flow_code、version 和编排摘要。用现有作业 id 作为 run_id 的值。以租户和请求号控制幂等，相同请求重投返回原运行，不重复调用模型或写业务表。相同请求号、不同输入返回 409。未授权拒绝受理。失败未入队时不给出虚构运行号。
+
+##### 2　Java 查询运行和节点状态
+
+拟用 GET /api/v1/workflow-runs/{run_id}。每次按认证租户校验归属。不得通过运行号跨租户查询。下列为并行阶段的示例节选。
+
+```json
+{
+  "run_id": "<受理返回的运行号>",
+  "status": "running",
+  "active_node_codes": ["classify", "graph_path"],
+  "nodes": [
+    {"node_code":"classify","node_name":"事件判别","status":"running"},
+    {"node_code":"graph_path","node_name":"图谱定位与传导","status":"running"}
+  ]
+}
+```
+
+完整返回包含本次冻结版本、全部节点和父子关系、开始结束时间、校验摘要、阻塞原因、人工等待项和已核验回执编号。区分未执行、范围外、未命中、运行中、待人工、失败、完成和无记录。并行时允许多个当前节点。业务状态和技术状态分开。默认不暴露 Prompt 正文、密钥、原始模型消息或未授权业务数据。
+
+#### 完整流程树与数据交接
+
+每一行是页面可定位的环节。受理准备、Agent 内部动作、独立执行节点和外部交接按实际归属分开展示，不重复执行。输入引用唯一已执行的上游输出，问号表示显式可选。缺失必需参数、多个命中来源或类型不符时阻断并标出来源。跨模块传版本化引用和摘要，外部写入使用幂等键、回执和独立回读。
+
+|阶段|输入 → 输出|校验与分支|
+|---|---|---|
+|受理流程|请求 → request|身份、租户、权限、幂等、编排版本|
+|读建档事件|request → event|租户、事件编号、事件版本一致|
+|批量拉取规则|request、event → rules|模块、阶段、版本、来源和授权完整|
+|资源装配与冻结|编排、rules、event → run_snapshot|固定规则、模型版本、资源摘要、预算、输入输出协议。恢复时复核|
+|并行准备|同一 event 与 run_snapshot → 两分支|只读输入，互不覆盖|
+|事件判别|event → classification|原生 Skill 读取 04～08，历史与行情调用留痕|
+|判别校验|classification、工具证据 → checked_classification|结构、枚举、语义、证据和业务裁决分别记录|
+|图谱定位与传导|event → impact_path|按权限获取候选图谱，记录来源|
+|图谱校验|impact_path、图谱证据 → checked_path|核对节点、边、方向与终点。缺数据单独标注|
+|相关性分流|两路校验结果 → relevance|相关继续，不相关有依据才结束，拿不准先等待确认|
+|走势取数|event、分类、话题 → trend_snapshot|Java 查询同品种同话题历史和有效行情，核对截止时间及版本|
+|走势初判|event、checked_classification、checked_path、trend_snapshot → trend|独立 Agent，保留依据、信号和结论|
+|走势校验|trend、trend_snapshot → checked_trend|空结论不算有效，证据不足走受信规则|
+|去向判定|校验结果、rules → decision|进研判、进研判并出快评、待确认、不研判|
+|待人工确认|确认原因、版本、decision? → review|持久暂停，核验操作者、版本和回执。相关性待核按业务规则恢复，不绕过必需校验|
+|不研判终止|原因 → termination|保留事件，不建任务|
+|自动或人工放行|decision、review? → approval|保留快评标志，两条放行路径共用下游|
+|幂等建任务|approval、事件交接字段 → task|核对 PRD 26 项，Java 返回任务编号。未接收走重交接|
+|取底数|task → baseline|工具直取，核对任务、品种和建任务时间|
+|冻结业务快照|baseline、task → snapshot|不可变引用、时间和摘要，技术恢复复用|
+|拆题与校验|event、snapshot → topics|拆题 Agent，校验标识、重复、必填和范围|
+|候选人与共享数据项|topics、snapshot → candidates|授权、品类、启停、分析师版本|
+|并行报到|candidates、topics → reports|逐人装配自己的模型、Prompt、Skill、插件并记录实际调用|
+|报到校验|reports → checked_reports|区分未配置、未启用、超时和有效认领|
+|分工与冻结|checked_reports、topics → analyst_plan|Java 裁决，核对覆盖、权限及人题映射|
+|按人按题执行|analyst_plan、snapshot → analyst_results|按实际分工动态并行，逐单元记录输入、工具、输出与校验|
+|汇合与校验|analyst_results → coverage|缺题、重复、失败、重试与终态逐项核对|
+|组装大表单与回读|coverage、task → form|核对八组表单、写入回执及独立读取|
+|第一轮出卡|form → card|结构、引用、来源|
+|第二轮核对|card、form → check_result|逐项核实理由|
+|改卡分流|check_result → revise|全部成立跳过第三轮|
+|第三轮改卡|card、check_result → revision|核对修改范围与依据|
+|判断卡定稿|card、check_result、revision? → final_card|格式、引用和定稿版本|
+|定稿交接|task、final_card → handoff_status|回执、重复提交和失败恢复|
+|快评分流|任务链路、handoff_status → report_route|快评链路交给报告服务，普通链路完成。定时研报另行触发|
+|快评触发与完成|final_card、task → report_receipt|记录真实接收状态，不能将请求成功当作成文成功|
+
+页面点击节点查看配置版本、实际输入及来源、模型和工具调用、输出 JSON、逐项校验和下游接收凭据。只调事件模块也保留整棵树，范围外节点不调度。历史快照缺少的节点不得冒充当时的编排。
+
+#### 尚需落实
+
+V5 当前 25 节点，最近一次事件调试仅冻结 10 个。本机控制台缺少正式租户鉴权与 Java 适配。最近一次走势 outlook 为空，human_confirm 只返回暂停标识。正式接入前应验证错误分流、审批恢复、重投幂等、跨租户拒绝与快照回放。原地更新只限已授权开发草稿，先备份、校验无在途引用、演练回滚，锁内核对旧摘要，Java 事务更新并逐行回读。未发布，不自动提交代码。
+
+#### 编排表达、恢复和验收边界
+
+1. 所有可调度节点由 orchestration_node 的 node_code、parent_code、slot、position、node_type、config 和 contract 声明。受理准备单独展示为有凭据的准备阶段，创建作业之前的操作不冒充已调度步骤。基础结构和授权检查逐次留痕，表中独立的业务取数、业务校验、快照冻结、裁决和交接用受权函数节点表示。下游不读取前一节点的隐式返回值，按 contract.inputs 和 output 匹配字段，容器只声明并行或分支结构。静态检查拒绝环、跨并行分支偷读、缺失来源和非互斥重复输出。
+2. Java 受理响应至少含 run_id、request_id、status、flow_code、version、flow_digest。查询提供 active_node_codes、nodes、business_status 与安全错误码。节点字段包括 node_code、node_name、parent_code、status、started_at、ended_at、checks、blocked_reason 和 receipt_id。不存在或跨租户的运行统一 404。服务端从鉴权上下文确认租户，重复请求先按租户及请求号查旧快照，再做版本选择；不得用新版配置覆盖同号旧运行。未完成服务鉴权和租户隔离之前不开放正式接口。页面清楚标示契约预览、只读调试和真实受理的区别。
+3. 用原生 Parallel、Condition、Router、Steps、Step 表达结构。相关性进入三路裁决，证据不足不按不相关结束。走势取数独立于走势 Agent。空白 outlook、无依据结论和缺必需工具回执均不能算业务通过。放行四路保留独立分支身份，自动放行的两条路径分别携带普通和快评标志，汇入唯一建任务节点。待确认使用可恢复的人工审核，按原因回到相应裁决点，保留审核前后值；不得靠返回 pause 字符串假装已持久化。缺少原生恢复适配时标注受阻，不自动放行。人工拒绝和不研判均不调度后续任务。
+4. 业务模块、阶段、输出协议、工具许可、Agent 身份和版本由授权配置提供。Agno Skills 仅挂载授权包；记录实际读取及摘要。风险、匹配、语义、审核和交接裁决由 Java 负责；本地业务服务仅作独立 HTTP 替身。分析师按人装配本人资源，按实际分工派发；缺失配置不得自动改用通用身份或模拟结果。取底数和冻结底数是两个步骤，和受理时的配置快照分开，未经回读确认的写入不得标为已完成。
+5. 原地更新前校验唯一目标仍为 DRAFT、当前摘要与预检相同、没有在途作业或待处理回执，备份完整父表及节点行并验证可恢复。Java 在事务内锁定目标，复核版本、摘要及状态，按外键顺序替换该租户该流程该版本的节点，校验契约、拓扑、节点清单、其他流程不变再提交。相同目标摘要重入不重复改动。失败回滚，提交后恢复须核对新摘要且无新增在途引用。历史调试快照一律不改动。其他租户和已发布流程不适用此例外。
+6. 回归至少覆盖两接口的鉴权与幂等、并行状态、三种相关性、四种去向、空走势、审核中断恢复、快照重放、租户隔离、配置变化、取底数失败、幂等重交接和报告触发。数据库演练、正式服务接入、模型调用及业务验收分别记录。设计通过不授予发布、额外收费、共享 DDL 或正式写入权限。
+
 ## Risks / Trade-offs
 
 最高风险是 Job 清理后误投、会话更新丢快照、审核决定与续跑不一致、并发回填覆盖。分别以 D4 清理门槛、原生往返验证、D6 当前轮次条件转换、D8 锁后合并控制。原生记录不足时显示证据缺口，禁止合成成功。若锁定版本不能满足持久化或原子性要求，暂停切换并回到设计评审，不扩表绕过。
