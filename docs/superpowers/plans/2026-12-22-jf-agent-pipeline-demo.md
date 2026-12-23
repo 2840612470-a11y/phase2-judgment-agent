@@ -1,5 +1,37 @@
 # jf-agent-pipeline-demo｜V1.4 实施计划 · 2026-12-22
 
+## D12 通用 Agent 身份与流程资源迁移（按 D12.1～D12.5 执行，冲突处优先于旧计划）
+
+每步先写失败用例，再做最小实现并复测。以下是待执行计划，非数据库变更记录。开发租户的资源名、品类和节点数量仅用于迁移核对；不进入基座分派逻辑。Java 配置和事务端由对接方实现，不假定本仓库已有正式接口。
+
+### 1. 身份结构与版本资源（D12.1）
+
+- 先检索 `backend/scripts/public_config.sql`、`backend/app/judgment_agent/` 对 agent 的写入、候选查询及外键依赖。新增 `backend/tests/test_agent_identity.py`，用隔离库复现通用身份无法插入；补测非法类型、NULL 绕过、同品类重复分析师、不同租户及旧调用端。
+- 分开维护新库 DDL 与存量迁移，存量脚本拟为 `backend/scripts/migrate_agent_identity.sql`。先核查冲突和备份，再事务内回填 ANALYST、调整非空和组合约束，核验原引用；显式筛选分析师。共享库执行须另授权，结构异常立即回滚。
+- Java 配置端按租户及 ID 幂等核验 8 位分析师，缺失才新增 event_judge、graph_path、initial_judge、split_topics 和首个停用身份对应的草稿版本。逐项回读 12 位身份、版本、模型引用与能力清单，不从其他品类复制人设。未决图谱只占位，不作为可运行资源。
+- 验证：`python -B -m pytest backend/tests/test_agent_identity.py backend/tests/test_resource_bindings.py -q -rs`。隔离库跳过不算迁移通过；核对二次执行无新增、失败回滚后原引用不变。
+
+### 2. 两棵编排树（D12.2）
+
+- `workflows/event_contract.py`、`runtime/workflow_admission.py`、`runtime/flow_console.py`（下文模块均相对 `backend/app/judgment_agent/`）：先用脱敏夹具复现旧短码、空契约、入口名错误、未来依赖、并行互读与互斥分支缺值。明确容器、受信函数、人工审核和动态分析师的支持范围；不支持即阻断。
+- 对照 Java 确认的模块和阶段目录，从事件库 V2、完整研判 V4 分别生成 11、25 项差异清单，逐项记录父节点、槽位、位置、binding、输入来源与输出结果名。基线漂移则停；由 Java 事务创建新草稿并回读比对，不覆盖、删除或自动发布旧版本。页面只读。
+- 验证：`python -B -m pytest backend/tests/test_workflow_admission.py backend/tests/test_flow_console.py -q`。合成预演配置不得作为迁移来源。
+
+### 3. 规则和资源装配（D12.3）
+
+- `tools/module_rules.py`、`agents/resource_bindings.py`、`runtime/workflow_admission.py`、`tools/business_http.py`：先确认 Java 批取、阶段筛选、模型和工具授权协议；覆盖越权及缺失拒绝，再接入部署服务。按请求一次批取，恢复复核原快照，不自动换新版本。阶段只能收窄版本授权，区分模型资源 ID、供应商名称、模型与凭证修订号。
+- 核对 Prompt、Skill、Plugin、严格 Schema、必需工具证据和业务裁决；把实际出站次数、工具次数、步数、重试和超时分开验证。`python -B -m pytest backend/tests/test_module_rules.py backend/tests/test_resource_bindings.py backend/tests/test_skills_resolver.py backend/tests/test_workflow_admission.py -q`。
+
+### 4. 原生执行与恢复（D12.4）
+
+- `runtime/bound_step.py`、`runtime/event_queue.py`、`runtime/event_live.py`、`workflows/analyst_execution.py`：先验证节点改名与不同人数，再按配置组装 Agno 原生并行、条件和路由。判别单 Agent 自主调用授权工具；按 Java 候选并行报到，按裁决后的人员和题目组装独立单元，汇聚前检查缺失与重复。缺正式裁决不得自行分工。
+- 逐入口清查 `workflows/event_parallel.py`、`workflows/event_library.py`、`runtime/executor.py` 等旧分派；删除固定业务路径，旧历史只读。覆盖零工具、乱序多轮、重复请求、部分失败、已确认输出复用及未知状态停发。`python -B -m pytest backend/tests/test_bound_step.py backend/tests/test_event_parallel.py backend/tests/test_core_import_without_demo.py -q`；新增动态分工与重启测试纳入全量回归。
+
+### 5. 事务回读与切换（D12.5）
+
+- `tools/business_http.py`、`runtime/event_queue.py`、`web/console.js`：以租户、对象和版本、阶段、执行单元核对 Java 幂等键。先测同键异参、超时查回执、事务回滚与回读不符，再经单独授权做真实联调。展示实际请求、工具来源、校验、交接、回执与回读；模型成功不等于业务落库。
+- 切换前排空或隔离原 Worker；失败时停新受理、保留旧版本及未决记录，不重放未知请求，不强收紧已有引用的表约束。`python -B -m pytest backend/tests -q -rs` 和 `openspec validate jf-agent-pipeline-demo --strict`；留存命令、结果、跳过原因、版本差异和真实回执。缺 Java 协议、图谱逻辑、审核适配或相应授权时，明确列为未验收。
+
 ## D11 原生 Agent 执行与资源绑定（优先于旧计划）
 
 1. 每项先失败后通过。核查 runtime、workflows、tools、agents、web 及 demo 的入口和固定业务行为。旧数据只读，不动在途作业，不新增运行表。
