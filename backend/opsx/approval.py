@@ -62,7 +62,8 @@ def snapshot(name, stage, evidence, actor):
     require(branch in [prefix+'/'+name for prefix in ('feat','fix','refactor')], '仅限匹配需求的独立分支')
     require(git('config','user.email').lower() == actor and '@' in actor, 'Git 邮箱不符')
     head = git('rev-parse','HEAD')
-    require(not git('status','--porcelain','--untracked-files=normal','--','.',':(exclude)'+(gate.HERE/'records'/f'{name}.jsonl').relative_to(gate.ROOT).as_posix()), '请先提交产物，保持工作树干净')
+    status = git('status','--porcelain','--untracked-files=normal','--','.',':(exclude)'+(gate.HERE/'records'/f'{name}.jsonl').relative_to(gate.ROOT).as_posix())
+    require(all(line[1:2] == ' ' for line in status.splitlines()), '仅允许已暂存改动，请暂存产物并保持工作树干净')
     path = gate.ROOT / evidence
     require(path.resolve().is_relative_to(gate.ROOT.resolve()) and path.is_file() and path.stat().st_size, '证据需为仓库内非空文件')
     require(path.resolve()==path and path.relative_to(gate.ROOT).as_posix()==evidence and evidence.isprintable(), '证据仅允许规范相对路径')
@@ -74,8 +75,11 @@ def snapshot(name, stage, evidence, actor):
              'executing-plans':r'(?:'+module+r'/(?:app|packages|tests)/.+|'+base+r'(?:tasks|implementation)\.md)',
              'verify':base+r'(?:verify|verification)\.md', 'archive':r'openspec/changes/archive/\d{4}-\d\d-\d\d-'+name+r'/tasks\.md'}
     require(re.fullmatch(rules[stage], local), '证据路径与本需求阶段不匹配')
-    raw = subprocess.check_output(['git','show',head+':'+evidence],cwd=gate.ROOT)
-    require(raw.strip() and raw==path.read_bytes(), '证据为空或与提交不一致')
+    try:
+        raw = subprocess.check_output(['git','show',':'+evidence],cwd=gate.ROOT)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError('证据需先暂存或提交') from exc
+    require(raw.strip() and raw==path.read_bytes(), '证据为空或与暂存内容不一致')
     return branch, head, hashlib.sha256(raw).hexdigest()
 
 

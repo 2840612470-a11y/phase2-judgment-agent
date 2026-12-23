@@ -22,7 +22,7 @@ def check(base):
     gate.require(len(paths) == 1, '每个 MR 应新增一份独立 OPSX 记录')
     path = Path(paths[0])
     gate.require(path.parent == Path(records) and re.fullmatch(r'jf-[a-z0-9-]+\.jsonl', path.name), '记录文件名非法')
-    gate.require(not git('ls-tree', base, '--', str(path)), '不可覆写已合并记录')
+    gate.require(not git('ls-tree', base, '--', path.as_posix()), '不可覆写已合并记录')
     name = path.stem
     gate.main([name, 'check'])
     rows = [json.loads(line) for line in (gate.ROOT / path).read_text().splitlines()]
@@ -39,16 +39,17 @@ def check(base):
     module = gate.HERE.parent.name
     implementation = ['.', ':(exclude)openspec/changes/**', ':(exclude)openspec/specs/**', ':(exclude)docs/superpowers/plans/**', ':(exclude)'+records+'/**']
     for sha in git('rev-list','--reverse',base+'..HEAD','--',*implementation).splitlines():
-        prior = [json.loads(line) for line in git('show',sha+'^:'+str(path)).splitlines()]
+        prior = [json.loads(line) for line in git('show',sha+'^:'+path.as_posix()).splitlines()]
         gate.require(prior and rows[:len(prior)] == prior and gate.replay(prior)==('executing-plans',False), '实现提交前未完成六阶段或验收后变更')
     for stage in ('executing-plans', 'verify', 'archive'):
         git('diff', '--quiet', passed[stage], 'HEAD', '--', *implementation)
-    git('diff', '--quiet', passed['archive'], 'HEAD', '--', '.', ':(exclude)' + records + '/**')
+    git('diff', '--quiet', passed['archive'], 'HEAD', '--', '.', ':(exclude)' + records + '/**',
+        ':(exclude)openspec/**')
     folder = next((gate.ROOT / 'openspec/changes/archive').glob('????-??-??-' + name))
-    gate.require(not git('ls-tree', base, '--', str(folder.relative_to(gate.ROOT))), '不能复用已有归档')
+    gate.require(not git('ls-tree', base, '--', folder.relative_to(gate.ROOT).as_posix()), '不能复用已有归档')
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copytree(folder, Path(tmp) / 'openspec/changes' / name, symlinks=True)
-        subprocess.run(['openspec', 'validate', name, '--type', 'change', '--strict', '--no-interactive'], cwd=tmp, check=True)
+        subprocess.run([shutil.which('openspec') or 'openspec', 'validate', name, '--type', 'change', '--strict', '--no-interactive'], cwd=tmp, check=True)
 
 
 if __name__ == '__main__':

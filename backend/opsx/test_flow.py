@@ -69,14 +69,14 @@ class Flow(unittest.TestCase):
         write(src,'sample = True')
         commit('尚无验证记录')
         src.unlink()
-        run('openspec','new','change',name,cwd=phase)
+        run(shutil.which('openspec'),'new','change',name,cwd=phase)
         folder = phase/'openspec/changes'/name
         plan = phase/'docs/superpowers/plans/2026-12-17-jf-demo.md'
         spec = '## ADDED Requirements\n\n### Requirement: Isolation\nThe system SHALL isolate files.\n\n#### Scenario: New file\n- **WHEN** a file is created\n- **THEN** it stays isolated.'
         documents = [(folder/'explore.md','Scope and examples'),(folder/'proposal.md','## Why\nIsolation\n\n## What Changes\n- Separate files'),(folder/'specs/demo/spec.md',spec),(folder/'design.md','Design'),(folder/'tasks.md','- [ ] 1. Demonstrate isolation'),(plan,'Plan'),(src,'sample = True'),(folder/'verify.md','Verified')]
         for i, stage in enumerate(gate.STEPS):
             if stage=='archive':
-                run('openspec','archive',name,'--yes',cwd=phase)
+                run(shutil.which('openspec'),'archive',name,'--yes',cwd=phase)
                 ev = next((phase/'openspec/changes/archive').glob('????-??-??-'+name))/'tasks.md'
             else:
                 ev, text = documents[i]
