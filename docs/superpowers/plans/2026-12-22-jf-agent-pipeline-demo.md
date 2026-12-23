@@ -1,5 +1,12 @@
 # jf-agent-pipeline-demo｜V1.4 实施计划 · 2026-12-22
 
+## D10.1 树编辑增量
+
+1. backend/tests/test_flow_console.py 先验证非法结构、无权写入、版本冲突及回滚。
+2. backend/app/judgment_agent/runtime/flow_console.py 实现租户限定查询、校验及新版本事务，接入 runtime/demo_api.py。
+3. backend/app/judgment_agent/web/pilot.html 复用树及详情；四菜单和业务表单默认不展示原始报文。验证 JS 及本机路由。
+4. 校验版本选择、历史冻结与监控汇总；只用免费预演，不提交收费模型请求。
+
 ## 2026-12-23 设计 v4.1 增量执行顺序
 
 先写失败用例，再实现，逐批回归。以 `backend/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider backend/tests/test_module_rules.py backend/tests/test_event_library.py` 为首批命令（仓库根，PYTHONPATH 包含 backend/app 与根目录），不连接开发库。
