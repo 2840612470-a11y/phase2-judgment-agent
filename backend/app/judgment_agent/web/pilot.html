@@ -1,106 +1,184 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>玉米研判 · V3 联调</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#152e43;font:15px/1.65 system-ui,'Microsoft YaHei',sans-serif}main{max-width:1150px;margin:auto;padding:32px 4%}header,section,aside{background:white;border:1px solid #dde6ec;border-radius:15px;padding:22px}header{background:#102e42;color:white}small{color:#537083}header small{color:#a3dcd5;letter-spacing:1px}h1,h2,p{margin:4px 0 12px}h1{font-size:25px}h2{font-size:18px}button,input{font:inherit;border:1px solid #d5e1e9;background:white;color:inherit;padding:9px 14px;border-radius:8px}button{cursor:pointer}button:disabled{opacity:.5;cursor:wait}#go{background:#007a68;color:white;border:none}.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}form{margin:16px 0}input{width:210px}#status{font-weight:600}article{display:grid;grid-template-columns:285px minmax(0,1fr);gap:16px;align-items:start}aside button{text-align:left;display:block;width:100%;margin:10px 0;border:1px solid transparent}aside button.active{background:#ebf8f5;border-color:#54ae9e}aside b{display:block}pre{background:#f4f7fa;border-radius:9px;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 Consolas,monospace;margin:7px 0 18px}.ok{color:#007866}#error{color:#ad342b}#detail{min-width:0}summary{cursor:pointer} @media(max-width:740px){article{grid-template-columns:1fr}main{padding:14px}aside{display:grid;grid-template-columns:1fr 1fr;gap:4px}aside h2{grid-column:1/-1}aside button{padding:6px;margin:0}}</style>
-<main><header><small>AGNO　/　V3　/　研判联调</small><h1>玉米到港量减少</h1>千问 3.6 Plus · 真实推理与 HTTP 调用　｜　事件、到港量和图谱为模拟数据<br><small>新建运行会产生模型费用。前三环节写演示宽表，完整流程写模拟任务与表单，不发布报告。</small></header>
-<style>main{max-width:1350px}select{max-width:100%;padding:11px;border:1px solid #d5e1e9;border-radius:8px;color:#152e43;background:white}nav{display:flex;flex-wrap:wrap;gap:5px;margin:16px 0;border-bottom:1px solid #dde6ec;padding-bottom:10px}nav button{font-size:14px;padding:6px 10px;border:0}nav button.active{background:#102e42;color:white}aside{max-height:75vh;overflow:auto}aside button{padding:8px;margin:3px 0}aside small{font-size:12px}#scope{margin:12px 0;font-size:13px;color:#537083}#detail pre{max-height:410px;overflow:auto}button:hover{background:#eef5f6}#detail h2{overflow-wrap:anywhere}#detail details{padding:10px;border:1px solid #dde6ec;border-radius:8px}</style>
-<form class="row" id="search"><select id="recent" aria-label="运行历史"><option value="">最近运行</option></select><div><input id="rid" aria-label="运行编号" required pattern="run-[a-f0-9]{12}"> <button>查询</button></div><span id="status" role="status"></span><label><input style="width:auto" type="checkbox" id="full">完整流程（模拟报到，需授权）</label><button type="button" id="go">新建试运行</button></form><p id="error" role="alert"></p><article><aside id="nav"></aside><section id="detail"></section></article></main>
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>研判联调 · 智能体基座</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#1c3244;font:14px/1.65 system-ui,'Microsoft YaHei',sans-serif}button,select{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid #dbe3e8;padding:7px 12px;border-radius:7px;max-width:100%}button:hover,button[aria-current=true]{background:#e6f5f1;color:#006957}button:disabled{opacity:.5;cursor:wait}header,nav,.bar,.node{display:flex;align-items:center;gap:12px}header{padding:0 4%;background:#fff;border-bottom:1px solid #dee5eb;gap:32px}header strong{font-size:17px}nav button{border:0;border-radius:0;border-bottom:3px solid transparent;padding:17px 10px}nav button[aria-current=true]{border-color:#098674;background:white}small,#note,.code{color:#627588;font-size:12px}header small,.node small{margin-left:auto}main{max-width:1450px;margin:auto;padding:20px 4%}.bar{flex-wrap:wrap;margin-bottom:8px}h1,h2,h3,p{margin:0}h1{font-size:20px;margin-right:auto}h2{font-size:21px}h3{font-size:14px;margin:20px 0 6px}#note{margin-bottom:14px;overflow-wrap:anywhere}article{display:grid;grid-template-columns:minmax(305px,36%) minmax(0,1fr);gap:16px}aside,section{min-width:0;background:white;border:1px solid #dce4ea;border-radius:12px;padding:12px;height:calc(100vh - 180px);overflow:auto}section{padding:24px}.node{width:100%;border:0;padding:8px 9px;text-align:left;gap:8px}.node:before{content:'';width:7px;height:7px;border:1px solid #9badbc;border-radius:50%;flex-shrink:0}.node.good:before{background:#09937b;border-color:#09937b}.node.bad:before{background:#c4493e;border-color:#c4493e}.node small{white-space:nowrap}.code{font-family:Consolas,monospace}section p,pre{overflow-wrap:anywhere;white-space:pre-wrap}section p{padding:7px 0}pre,details{background:#f5f7fa;padding:12px;border-radius:8px;margin:8px 0}pre{font:13px/1.65 Consolas,monospace}details pre{padding:0}summary{cursor:pointer}.accent{background:#edf8f5;padding:12px!important;color:#096b5d;border-radius:8px;margin:12px 0}#start{background:#086f60;color:white}#error{color:#aa3022}select{width:315px}
+@media(max-width:780px){header{gap:10px;justify-content:space-between}header small{display:none}nav{gap:0}article{grid-template-columns:1fr}aside{height:32vh}section{height:auto;padding:16px}nav button{padding:14px 7px}header strong{font-size:14px}main{padding:14px}}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:12px}.pair>div{min-width:0}.pair pre{font-size:12px;max-height:360px;overflow:auto}.node{padding-block:5px}.node[aria-current=true]{outline:1px solid #60b3a1;outline-offset:-1px}
+</style>
+<header><strong>智能体基座</strong><nav><button id="config">流程编排</button><button id="runs">流程执行</button><button id="catalog">函数目录</button><button id="events">事件库联调</button></nav><small>开发库　/　模拟业务数据</small></header>
+<main><div class="bar"><h1 id="title">玉米事件研判</h1><select id="recent" aria-label="历史回放" hidden></select><button id="start">从头运行完整流程</button><button id="refresh">刷新</button></div>
+<p id="note" role="status"></p><p id="error" role="alert"></p><article><aside id="tree" aria-label="流程节点"></aside><section id="detail"></section></article></main>
 <script>
-const $=id=>document.getElementById(id);
-if(document.querySelector('main[data-history]')){
- const panel=document.createElement('section');$('search').before(panel);
- panel.innerHTML=`<div class="row"><strong>千问 3.6 Plus · 开发库配置</strong><span role="status" id="connection">查询中</span></div><small>仅首次配置，密钥由当前 Windows 用户加密后存入 91。连接测试会产生模型费用，不启动研判。</small><div class="row"><input hidden type="password" autocomplete="off" aria-label="阿里云 MaaS API Key" placeholder="阿里云 MaaS API Key" maxlength="512" id="key91"><button hidden id="save91">加密保存</button><button disabled id="probe91">测试连接</button></div>`;
- const key=$('key91'),save=$('save91'),probe=$('probe91'),msg=$('connection');
- async function config(action=''){
-  if(action==='test'&&!confirm('向阿里云发送一次简短的千问请求，可能产生费用。继续吗？'))return;
-  const opts={headers:{'X-Pilot':'v3'}};
-  if(action){opts.method='POST';if(action==='save'){opts.headers['Content-Type']='text/plain';opts.body=key.value;key.value=''}}
-  save.disabled=probe.disabled=true;msg.textContent='处理中…';
-  try{const res=await fetch('/model'+(action?'/'+action:''),opts);const v=await res.json();if(!res.ok)throw Error(v.detail||'配置失败');if(action)return config();
-   const missing=v.connection_status==='MISSING';key.hidden=save.hidden=!missing;save.disabled=!missing;probe.disabled=missing;
-   msg.textContent=({MISSING:'未配置',UNTESTED:'已保存 · 未测试',PASS:'连接成功',FAIL:'连接失败'})[v.connection_status]+(v.last_test_at?' · '+new Date(v.last_test_at).toLocaleString():'');
-  }catch(e){msg.textContent=e.message+'，请刷新后核对';}
- }
- save.onclick=()=>config('save');probe.onclick=()=>config('test');config();
- const view=document.createElement('section');panel.after(view);view.style.margin='16px 0';
- const top=add(view,'div','','row');add(top,'h2','V1.4 · 流程预检');const refresh=add(top,'button','重新预检');
- const info=add(view,'div',''),tree=add(view,'details','');
- async function inspectFlow(){
-  refresh.disabled=true;info.textContent='读取 91 配置…';tree.replaceChildren();
-  try{
-   const r=await fetch('/v14/preview',{headers:{'X-Pilot':'v3'}});const v=await r.json();if(!r.ok)throw Error(v.detail||'读取失败');
-   info.replaceChildren();add(info,'p',v.flow.flow_name+' · '+v.flow.status+' · '+v.nodes.length+' 个节点 · 配置预览，未执行');
-   add(info,'p',v.blockers.join(' / ')||'基础配置检查通过，尚未运行').style.color='#9b4800';
-   const people=add(info,'div','','row');for(const a of v.people)add(people,'small',`${a.name} · V${a.version??'—'} · ${a.enabled?'启用':'停用'} · ${a.model_ref||'未绑定'}`);
-   add(tree,'summary','展开流程树，点击节点查看输入、输出与配置来源');
-   for(const item of v.nodes){const entry=add(tree,'details','');entry.style.marginLeft=(item.depth*18)+'px';const title=add(entry,'summary',`${item.slot==='else_steps'?'否则：':item.slot==='choices'?'分支：':''}${item.node_name} · ${item.node_type}`);title.style.padding='5px';add(entry,'small',item.remark);add(entry,'pre',JSON.stringify({节点:item.node_code,装配来源:item.binding,执行契约:item.contract},null,2))}
-  }catch(e){info.textContent='预检失败：'+e.message}finally{refresh.disabled=false}
- }
- refresh.onclick=inspectFlow;inspectFlow();
+const $=id=>document.getElementById(id), runList=$('recent'),tree=$('tree'),panel=$('detail');
+const labels={completed:'完成',failed:'失败',running:'运行中',queued:'排队中',paused:'等待审核',cancelled:'已取消',returned:'模型已返回',verified:'已核验',preview:'临时表单预览',frozen:'已冻结',pending:'待处理',claimed:'已领取',processing:'处理中',JOIN:'参与',SKIP:'不参与',FAIL:'报到失败',DRAFT:'草稿',PUBLISHED:'已发布'};
+const names={
+ query_arrivals:'到港量查询（C51 模拟数据）',event_judge:'事件相关性判别',classify:'事件判别',graph_path:'图谱传导路径',initial_judge:'走势初判',relevant:'相关性判断',release:'放行判断',approve:'放行',reject:'拒绝',human_confirm:'人工确认',stop:'结束流程',
+ ensure_task:'创建或复用研判任务',read_baseline:'读取现状快照',split_topics:'拆题',candidates:'候选分析师',report:'分析师报到',plan:'执行计划',freeze_plan:'冻结分工计划',analysis:'分题分析',analyst_units:'分析师执行',write:'分析结果回填',join_units:'汇合分析结果',assemble_forms:'汇总业务表单',
+ cross_review:'交叉研判出卡',check_card:'判断卡核对',revise_card:'判断卡修订',needs_revision:'是否需要修订',validate_card:'判断卡校验',handoff:'交接研判结果',pass:'通过',revise:'需要修订',
+ market_analyst:'市场分析师',policy_analyst:'政策分析师',data_analyst:'数据分析师',technical_analyst:'技术分析师',step:'步骤',parallel:'并行执行',condition:'条件判断',router:'分支路由',loop:'循环',steps:'步骤组',workflow:'工作流',agent:'智能体',function:'业务函数',
+ event:'事件',snapshot:'现状快照',task:'研判任务',classification:'判别结果',trend:'走势',topics:'题目',reports:'报到结果',analyst_plan:'分工计划',analyst_results:'分析结果',card:'判断卡',check_result:'核对结果',revision:'修订结果',form:'业务表单',evaluation:'评估结果'};
+const writeTargets={ensure_task:'任务编号和任务内容（task_id、task）',freeze_plan:'题目、分工计划和派发记录（topics、analyst_plan、dispatch_log）',analysis:'逐题分析结果（analyst_results）；写库模式另存幂等回执（receipts）',handoff:'交接评估结果（evaluation）'};
+function describe(code,people=[],fallback='执行记录'){
+ const [kind,ident]=String(code).split('/');
+ const explain=value=>{const [role,topic]=value.split(':');const title=people.find(p=>p.id===role)?.name||names[role.toLowerCase()]||fallback;return topic?`${title} · 题号 ${topic}`:title};
+ return `${explain(kind)}${ident&&ident!==kind?' · '+explain(ident):''}（${code}）`;
 }
-const labels={start:'事件建档',prepare:'并行准备',classify:'事件判别',graph_path:'影响路径',initial_judge:'走势初判',release_gate:'放行判断',human_confirm:'人工确认',split_topics:'拆题',analyst_units:'分析单元',assemble_forms:'表单汇合',cross_review:'交叉研判',check_card:'判断卡核对',revision_gate:'是否改卡',revise_card:'改卡',recheck_card:'复核',finalize_handoff:'交接'};
-let selected='classify',tab='输入输出',timer,serial=0,data;
-function add(el,tag,text,cls=''){let n=document.createElement(tag);n.textContent=text;n.className=cls;el.append(n);return n}
-function draw(){
- const n=$('nav'),d=$('detail');n.replaceChildren();d.replaceChildren();
- const records=data.trace.filter(t=>t.output||t.verified),byName=new Map(records.map(t=>[t.node,t]));
- const nodes=data.nodes?.length?[{name:'start',type:'HTTP'},...data.nodes.filter(x=>x.name!=='start')]:[...byName.keys()].map(name=>{const role=({classify:'classifier',graph_path:'graph_analyst',initial_judge:'initial_judge'})[name];return {name,role,agent:data.agents?.[role]}});
- add(n,'h2',data.nodes?'运行快照':'已记录步骤');
- add(n,'small',`已核验 ${records.filter(t=>t.verified).length} 笔回填 · 仅本次范围`);
- if(!nodes.length){add(d,'p','尚无步骤记录，请等待下一次刷新。');return}
- const x=nodes.find(x=>x.name===selected)||nodes[0],t=byName.get(x.name);
- nodes.forEach((item,i)=>{const ok=byName.get(item.name)?.verified,b=add(n,'button','',item===x?'active':'');
- b.style.paddingLeft=(8+14*(item.depth||0))+'px';add(b,'b',`${String(i+1).padStart(2,'0')}　${labels[item.name]||item.name}`);
- add(b,'small',[item.type,item.success===false?'失败':ok?'回读一致':item.success?'有执行记录':'未记录'].filter(Boolean).join(' · '),ok?'ok':'');
- b.onclick=()=>{selected=item.name;draw()}});
- add(d,'small',[x.name,x.role,x.agent?.model?.model_id].filter(Boolean).join('　/　'));add(d,'h2',labels[x.name]||x.name);
- if(x.name==='graph_path')add(d,'p','图谱为本地合成路径，不代表外部图谱查询。');
- const tabs=add(d,'nav','');for(const key of ['输入输出','角色与 Prompt','工具调用','字段回填','运行指标','事件原文','业务宽表','八组表单','分析单元','异常与审核']){const b=add(tabs,'button',key,key===tab?'active':'');b.onclick=()=>{tab=key;draw()}}
- function block(title,v){add(d,'small',title);add(d,'pre',v==null?'本次未记录':typeof v==='string'?v:JSON.stringify(v,null,2))}
- if(tab==='输入输出'){block(x.name==='start'?'建档输入':'原生记录 · 实际输入',x.name==='start'?data.input:x.input);if(x.name!=='start')block('Agno 执行输出',x.output);if(t)block('校验后写入字段',t.output)}
- if(tab==='角色与 Prompt'){block('冻结角色与已挂载能力',x.agent);block('配置指令 · 不含运行时追加内容',x.prompt);block('执行契约',x.contract)}
- if(tab==='工具调用'){block('原生调用记录 · 不含仅挂载的能力',x.tools?.length?x.tools:null);block('HTTP 核验日志 · 可能与原生记录对应同一次调用',t?.tools?.length?t.tools:null)}
- if(tab==='字段回填'){block('业务写入',t?.output);if(t?.verified){const fold=add(d,'details','');add(fold,'summary',`回执 #${t.receipt} · 独立 GET 回读一致`,'ok');add(fold,'small','写入后重新查询的业务数据，不是第二次模型输出。');add(fold,'pre',JSON.stringify(t.readback,null,2))}else add(d,'p','无已核验回执')}
- if(tab==='运行指标')block('当前节点 · 耗时与 Token',Object.keys(x.metrics||{}).length?x.metrics:null);
- if(tab==='事件原文')block('运行事件 · 非节点输入',data.input);
- const result=name=>nodes.find(y=>y.name===name)?.output;
- const form=result('assemble_forms')?.form;
- function fold(title,value){const el=add(d,'details','');add(el,'summary',title);add(el,'pre',JSON.stringify(value,null,2)??'本次未记录')}
- if(tab==='业务宽表'){
-   if(!data.wide)add(d,'p','本次未取得宽表，历史回执请查看「字段回填」。');
-   else {const {changes,...row}=data.wide;block('业务服务当前值 · 非写入时快照',row);(changes||[]).forEach((v,i)=>fold(`变更 ${i+1} · ${v.node||''}`,v))}
- }
- if(tab==='八组表单'){
-   const names={event:'事件',snapshot:'底数',task:'业务任务',topics:'拆题',analyst_plan:'分派计划',analyst_results:'分析结果',dispatch_log:'执行记录',evaluation:'评估'};
-   if(!form)add(d,'p','本次未记录表单汇合结果。');else for(const [key,title] of Object.entries(names))fold(`${title} · ${key}`,form[key]);
- }
- if(tab==='分析单元'){
-   const plan=result('plan_assignment')?.units||form?.analyst_plan, checked=result('analyst_units');
-   if(!Array.isArray(plan))add(d,'p','本次未记录分析计划。');else {
-     add(d,'p',`计划 ${plan.length} 个 · 核验 ${checked?.verified_units??'未知'} 个`);
-     for(const u of plan){const id=u.unit_key;fold(`题 ${u.topic_no} · ${u.analyst_id} / ${u.agent} · ${checked?.field_digests?.[id]?'已核验':'未记录核验'}`,{计划:u,结果:form?.analyst_results?.[id]??null})}
-   }
- }
- if(tab==='异常与审核'){
-   const failed=nodes.filter(y=>y.success===false);block('任务状态',data.status);if(data.error)block('作业异常',data.error);
-   if(!failed.length)add(d,'p','未记录明确的失败节点。');for(const y of failed){const b=add(d,'button','定位失败节点 · '+y.name);b.onclick=()=>{selected=y.name;tab='输入输出';draw()}}
-   block('放行决定',result('release_gate'));block('原生审核要求',data.review?.length?data.review:null);
-   if(data.full && data.status==='paused' && data.review?.some(r=>r.step_name==='human_confirm')){
-     const rid=data.run_id,attempt=data.attempt,actions=add(d,'div','');
-     for(const [decision,title] of [['approve','通过并继续'],['reject','拒绝并终止']]){
-       const button=add(actions,'button',title);button.onclick=async()=>{
-         if(!confirm(`${rid}：确认${title}？`))return;
-         actions.querySelectorAll('button').forEach(b=>b.disabled=true);
-         try{const response=await fetch(`/runs/${encodeURIComponent(rid)}/review?decision=${decision}&attempt=${attempt}`,{method:'POST',headers:{'X-Pilot':'v3'}});if(!response.ok)throw Error(`审核未受理 HTTP ${response.status}，请刷新核对`);if(data.run_id===rid)load(rid)}catch(e){$('error').textContent=e.message}
-       }
-     }
-   }
- }
+function traceTitle(key,item,people){
+ const status=item?.status||item?.reason;
+ return describe(key,people)+(status?' · '+(labels[status]||status):'');
 }
-async function recent(){const box=$('recent');try{const r=await fetch('/runs',{headers:{'X-Pilot':'v3'}});if(!r.ok)throw Error();const rows=await r.json();box.replaceChildren();add(box,'option','最近运行 · '+rows.length).value='';for(const row of rows)add(box,'option',new Date(row.created_at).toLocaleString('zh-CN')+' · '+row.run_id).value=row.run_id;box.disabled=false}catch{box.disabled=true;box.options[0].textContent='当前服务暂不支持历史列表'}}
-const historyOnly=!!document.querySelector('main[data-history]');
-$('recent').onchange=e=>{if(e.target.value)load(e.target.value)};
-if(historyOnly){$('go').hidden=true;$('full').parentElement.hidden=true;recent().then(()=>{const id=location.hash.slice(1)||$('recent').options[1]?.value;if(id){$('recent').value=id;load(id)}else $('status').textContent='未取得历史运行'});}else recent();
-async function api(path,method='GET',full=false){let r=await fetch('/runs/'+encodeURIComponent(path)+(full?'?full=true':''),{method,headers:{'X-Pilot':'v3'}});if(!r.ok){const err=await r.json().catch(()=>({}));throw Error('请求失败 HTTP '+r.status+' · '+(err.detail||'请核对服务状态'))}return r.json()}
-async function load(id){clearTimeout(timer);let v=++serial;$('error').textContent='';try{let x=await api(id);if(v!==serial)return;data=x;localStorage.setItem('pilot-run',id);$('rid').value=id;let done=['completed','failed','cancelled','canceled'].includes(x.status);$('status').textContent=({completed:'已完成',failed:'执行失败',queued:'排队中',running:'运行中',pending:'等待入队'}[x.status]||x.status)+' · 尝试 '+(x.attempt||0);$('go').disabled=!done;draw();if(!done)timer=setTimeout(()=>load(id),2000)}catch(e){if(v!==serial)return;$('error').textContent=e.message;$('go').disabled=false;$('status').textContent='查询失败';$('nav').replaceChildren();$('detail').replaceChildren()}}
-$('search').onsubmit=e=>{e.preventDefault();load($('rid').value)};$('go').onclick=async()=>{const full=$('full').checked,slot=full?'full-request':'pilot-request';if(!confirm(full?'完整流程会多次调用千问产生费用，并写入模拟业务任务和分析表单，继续吗？':'调用真实千问并写入一条模拟业务记录，继续吗？'))return;$('go').disabled=true;clearTimeout(timer);serial++;try{let k=sessionStorage.getItem(slot)||crypto.randomUUID();sessionStorage.setItem(slot,k);let r=await api(k,'POST',full);sessionStorage.removeItem(slot);selected='start';tab='输入输出';recent();load(r.run_id)}catch(e){$('error').textContent=e.message;$('go').disabled=false}};
-if(!historyOnly)load(location.hash.slice(1)||localStorage.getItem('pilot-run')||'run-989feb9e826a');
+const pretty=x=>typeof x==='string'?x:JSON.stringify(x,null,2);
+function add(parent,tag,text,cls=''){const el=document.createElement(tag);el.textContent=text;el.className=cls;parent.append(el);return el}
+function block(title,value,fold=false){if(value==null)return;if(fold){const d=add(panel,'details','');add(d,'summary',title);add(d,'pre',pretty(value))}else{add(panel,'h3',title);add(panel,typeof value==='string'?'p':'pre',pretty(value))}}
+async function api(path,method='GET'){const base=document.documentElement.dataset.api||'/v14';const res=await fetch(path.replace(/^\/api\//,base+'/'),{method,headers:{'X-Pilot':'v3',...(method==='POST'?{'X-Debug':'full'}:{})}});const data=await res.json();if(!res.ok)throw Error(data.detail||'请求失败');return data}
+let timer,seq=0,selected='',running=false,catalogMode=false;
+Object.assign(names,{is_related:'是否相关',select_release:'选择放行分支',revision_finished:'修订是否结束',release_decision:'生成放行决定',record_decision:'记录决定',stop_rejected:'拒绝后终止',end_unrelated:'无关事件终止',review_gate:'审核关口',collect_reports:'收集报到结果',build_assignment_plan:'生成分工计划',dispatch_units:'派发分析单元',finalize_handoff:'完成交接'});
+function showCatalog(data){
+ const entries=[];
+ for(const n of data.nodes||[]){
+  const obj=data.assembly?.[n.node_code];if(!obj?.callback)continue;
+  entries.push({title:n.node_name,code:obj.target,kind:'联调 · '+(names[n.node_type.toLowerCase()]||n.node_type),source:obj.callback.startsWith('invoke(')?'runtime/trial_runtime.py · build':'workflows/judgment_workflow.py · assemble',signature:obj.callback,node:n});
+ }
+ const kinds={executor_ref:['步骤执行','step_input','StepOutput'],evaluator:['条件判断','step_input','布尔值'],selector:['路由选择','step_input, step_choices','选中分支'],end_condition:['循环终止','iteration_results','布尔值']};
+ for(const [type,refs] of Object.entries(data.native_refs||{}))for(const code of refs){
+  const [label,args,out]=kinds[type];entries.push({title:names[code]||code,code,kind:'原生 · '+label,source:'workflows/native_rules.py · callbacks',signature:`${code}(${args}) → ${out}`,type});
+ }
+ $('title').textContent='函数目录';$('note').textContent='联调按当前装配列出，原生按允许引用列出。此处只读，不代表发生过调用。';
+ tree.replaceChildren();panel.replaceChildren();
+ for(const e of entries){const btn=add(tree,'button','','node');add(btn,'span',e.title);add(btn,'small',e.kind);
+  btn.onclick=()=>{for(const item of tree.children)item.setAttribute('aria-current',String(item===btn));panel.replaceChildren();panel.scrollTop=0;
+   add(panel,'div',e.kind,'code');add(panel,'h2',e.title);block('绑定编码',e.code);block('实现位置',e.source);block('调用签名',e.signature);
+   if(e.node){block('关联节点',e.node.node_code);block('输入 / 输出契约',e.node.contract);block('用途',e.node.remark||e.node.node_name)}else block('引用方式',`config.${e.type} = ${e.code}。原生白名单，不推断联调绑定。`);
+  };
+ }
+ if(entries.length)tree.firstChild.click();else add(panel,'p','暂无可用装配或白名单信息');
+}
+function evidence(data,rows,n,stage,x,out,people){
+ const steps=data.steps||{},contract=n.contract||{},links=[];
+ for(const field of contract.inputs||[]){
+  const key=field.replace(/\?$/,''),sources=rows.filter(r=>r.contract?.output===key);
+  const origin=key==='event'?'事件快照':sources.map(s=>s.node_name||s.key).join(' / ')||'来源未记录';
+  links.push(`${origin} → ${field} · ${Object.hasOwn(x.input||{},key)?'输入中有记录':'仅契约声明'}`);
+ }
+ block('01　上游交接',links.join('\n')||'无输入契约记录');
+ block('02　实际输入',x.input??'未记录节点入参，不用当前配置补写');
+ block('03　处理过程',[describe(stage,people,n.node_name||'节点'),x.callback,x.duration_ms!=null?x.duration_ms+' ms':null,x.status?(labels[x.status]||x.status):'无独立执行状态'].filter(Boolean).join(' · '));
+ if(x.tools?.length)block('工具调用',x.tools,true);
+ for(const [key,item] of Object.entries(steps))if(key.startsWith(stage+'/')||stage==='analysis'&&key.startsWith('write/')||stage==='event_judge'&&key==='query_arrivals')block(traceTitle(key,item,people),item,true);
+ block('04　实际输出',out??'未记录节点输出');
+ block('05　校验明细',x.checks?.length?x.checks.map(c=>`${c.passed===true?'通过':c.passed===false?'失败':'未知'} · ${c.rule}`).join('\n'):'无逐项校验证据，不能推断通过');
+ if(stage==='event_judge')add(panel,'p','风险高低、利多利空、内容类型、置信度：尚未按正式 PRD 校验。','accent');
+ const key=contract.output,targets=key?rows.filter(r=>r.contract?.inputs?.some(f=>f.replace(/\?$/,'')===key)):[];
+ block('06　下游交接',targets.map(t=>`${key} → ${t.node_name||t.key} · ${Object.hasOwn(steps[t.key]?.input||{},key)?'下游有同名入参':'仅声明，未证实接收'}`).join('\n')||'无可确认的下游字段映射');
+ if(n.key==='finalize_handoff')block('流程最终结果',data.result,true);if(n.name)block('历史回填',data.trace,true);
+}
+function draw(data,id){
+ const steps=data.steps||{},result=data.result||{},model=data.model,people=data.people||[];
+ const rows=(data.nodes?.length?data.nodes:Object.keys(steps).map(key=>({node_code:key,node_name:({split_topics:'拆题',report:'分析师报到',plan:'执行计划'})[key]||key}))).map(n=>({...n,key:n.node_code||n.name}));
+ const output=k=>steps[k]?.output??steps[k];
+ const decision={release_route:output('initial_judge')?.decision,relevance:output('classify')?.relevant,revision_gate:output('check_card')?.decision};
+ const states=n=>{if(!id)return names[n.node_type?.toLowerCase()]||n.node_type;const s=steps[n.key]?.status;if(s)return labels[s]||s;if(n.success!=null)return n.success?'完成':'失败';if(n.parent_code==='release_route'&&decision.release_route&&decision.release_route!==n.key||n.key==='revise_card'&&decision.revision_gate==='pass'||n.key==='end_unrelated'&&decision.relevance===true)return '未命中';return steps[n.key]?'已记录':['running','queued','pending','claimed','processing'].includes(data.status)?'等待执行':'无记录'};
+ function inspect(n){
+  selected=n.key;for(const b of tree.children)b.setAttribute('aria-current',String(b.dataset.key===selected));panel.replaceChildren();panel.scrollTop=0;
+  const k=n.key,b=n.config?.binding||n.binding||{},x=steps[k]||n,contract=n.contract||{},stage=b.stage||k;
+  add(panel,'div',[k,n.node_type||n.type,states(n)].filter(Boolean).join('   /   '),'code');add(panel,'h2',n.node_name||n.name);
+  if(n.remark)add(panel,'p',n.remark);
+  if(n.position!=null){const peers=rows.filter(r=>r.parent_code===n.parent_code&&r.slot===n.slot).sort((a,b)=>a.position-b.position),prev=peers[peers.indexOf(n)-1],parent=rows.find(r=>r.key===n.parent_code);add(panel,'p',`父节点：${n.parent_code||'根'} · 槽位：${n.slot} · 位置：${n.position} / ${peers.length}。${parent?.node_type==='Parallel'?'同组并行，位置不是完成顺序。':n.slot==='choices'?'路由选择，不依次执行。':prev?'同槽前一项：'+prev.node_name+'（'+prev.key+'）':'同槽首项。'}`,'accent')}
+  if(id&&data.queue)block('原生队列 · 本次作业',data.queue,true);
+  if(!id)block('取数与排队 · 当前实现和目标','当前：入队前读取事件和现状并冻结，原生队列并发 4、深度上限 20。\n规划：按事件 ID 和版本受理，Python 主动查询 Java 规则，领取后再按版本取业务数据。尚未接通。',true);
+  if(writeTargets[stage]){
+   add(panel,'h3','业务字段映射 · '+describe(stage,people));
+   add(panel,'p',writeTargets[stage]);
+   add(panel,'p',data.debug?'本次仅使用临时表单，不写业务宽表，也不产生真实回执。':'这里只展示目标字段，不代表已写入。实际结果以业务回执和回读为准。','accent');
+  }
+  const rules={relevant:'classification.relevant 为真则进入走势初判，否则结束。',release:'trend.decision 选择 approve / human_confirm / reject。',needs_revision:'check_result.decision 为 revise 时改卡，否则直接校验。',report:'每人并行报到，限时 30 秒；不参与需说明理由。',analysis:'按分析师和题号并行，单元限时 120 秒。仅授权后可查询 C51。',freeze_plan:'核对题号、重复认领与数据授权。无可执行单元则停止。',validate_card:'引用必须指向已输出的分析单元。',split_topics:'题目去重，数量不超过快照上限且最多三题。'};
+  if(rules[stage])add(panel,'p',rules[stage],'accent');
+  if(!id){
+   const {key,depth,...raw}=n, obj=data.assembly?.[k], resource=data.prompts?.[stage];
+   const desc={tenant_id:'租户，限定查询范围',flow_code:'所属流程',version:'流程版本',node_code:'节点唯一编码 → Agno name',node_name:'界面展示名称',node_type:'原生组件类型',parent_code:'父节点，空值代表根层',slot:'父节点内的分支槽位',position:'同槽位内的顺序',config:'绑定来源或人工审核策略',contract:'读取哪些输入、向下游输出什么',remark:'节点衔接说明'};
+   const pair=add(panel,'div','');pair.className='pair';const left=add(pair,'div',''),right=add(pair,'div','');
+   add(left,'h3','01　PG 原始节点');add(left,'pre',pretty(raw));add(right,'h3','02　Agno 装配预览');
+   if(obj){add(right,'pre',pretty({...obj,inputs:contract.inputs,output:contract.output,children:rows.filter(r=>r.parent_code===k).map(r=>r.key),prompt:resource?.id,model:resource?model?.model_id:undefined,analysts:b.source==='analyst'?people.map(p=>p.id):undefined}));}else add(right,'p','本次未完成装配');
+   if(b.source)add(panel,'p',`binding.source = ${b.source} → ${{analyst:'读取分析师版本、人设、模型与资源',module_rule:'普通模型节点，当前使用 Demo 模型配置',function:'绑定可信业务函数或判断条件'}[b.source]||b.source}`,'accent');
+   if(resource)add(panel,'p',`binding.module = ${b.module} → capability.module；stage = ${stage} → resource_type → ${resource.id} V${resource.version}（草稿）`);
+   block('12 个字段是什么意思？',Object.entries(desc).map(([field,meaning])=>field+'  ·  '+meaning).join('\n'),true);
+  }
+  if(decision[k]!=null)add(panel,'p','判断值：'+(typeof decision[k]==='boolean'?(decision[k]?'相关（true）':'不相关（false）'):describe(decision[k],people,'分支选择'))+'　·　来源：'+({release_route:'走势初判 / decision',relevance:'事件判别 / relevant',revision_gate:'判断卡核对 / decision'})[k],'accent');
+  const prompt=data.prompts?.[stage]||n.prompt;
+  if(prompt&&model)add(panel,'p',`${model.model_id}　·　模型修订 ${model.revision}　·　${prompt.id} V${prompt.version}`,'accent');
+  if(contract.inputs?.join)block('输入来源 → 输出字段',contract.inputs.map(v=>describe(v,people,'输入字段')).join('、')+' → '+describe(contract.output,people,'输出字段'));
+  if(id)evidence(data,rows,n,stage,x,x.output??(steps[k]&&!x.status?x:null),people);
+  if(['report','analyst_units','candidates'].includes(k))for(const p of people)block(`${p.name} · V${p.version} · ${p.model_ref||'未绑定'}`,p,true);
+  if(prompt){block('提示词',prompt.instructions||prompt);block('模型参数',model?.params,true)}
+  if(id&&n.node_type)block('节点配置与契约',{config:n.config||{binding:b},contract},true);
+ }
+ tree.replaceChildren();panel.replaceChildren();
+ for(const n of rows){const status=states(n),btn=add(tree,'button','','node '+(status==='失败'?'bad':status==='完成'||status==='已记录'?'good':''));btn.dataset.key=n.key;btn.style.paddingLeft=10+14*(n.depth||0)+'px';add(btn,'span',n.node_name||n.name);add(btn,'small',status);btn.onclick=()=>inspect(n)}
+ const current=rows.find(n=>n.key===selected)||rows.find(n=>states(n)==='运行中')||rows.find(n=>states(n)==='失败')||rows.find(n=>n.key===(id?'finalize_handoff':'report'))||rows[0];
+ if(current){const keep=panel.dataset.record===id+current.key,top=panel.scrollTop,opened=[...panel.querySelectorAll('details[open]')].map(d=>d.firstChild.textContent);inspect(current);panel.dataset.record=id+current.key;if(keep){for(const d of panel.querySelectorAll('details'))d.open=opened.includes(d.firstChild.textContent);panel.scrollTop=top}else tree.querySelector('[aria-current=true]').scrollIntoView({block:'nearest'})}else add(panel,'p',data.error||'暂无节点记录');
+}
+async function load(exec,id='',poll=false,catalog=false){
+ $('events').setAttribute('aria-current','false');$('refresh').hidden=false;
+ catalogMode=catalog;$('catalog').setAttribute('aria-current',String(catalog));$('start').hidden=catalog;
+ clearTimeout(timer);const ticket=++seq;running=exec;$('error').textContent='';runList.hidden=!exec;
+ $('config').setAttribute('aria-current',String(!exec&&!catalog));$('runs').setAttribute('aria-current',String(exec));
+ if(!poll){tree.replaceChildren();panel.replaceChildren();$('note').textContent='正在读取…'}
+ try{
+  if(exec&&!poll){const list=await api('/runs');if(seq!==ticket)return;runList.replaceChildren();for(const r of list)runList.add(new Option(`${r.kind} · ${labels[r.status]||r.status} · ${new Date(r.created_at*1000).toLocaleString()} · ${r.run_id.slice(-6)}`,r.run_id));id=id||runList.value;if(!id)throw Error('暂无运行记录');if(!/^(trial-[a-f0-9]{32}|run-[a-f0-9]{12})$/.test(id))throw Error('运行编号不合法');if(!list.some(r=>r.run_id===id))runList.add(new Option(id,id));runList.value=id}
+  const data=await api(!exec?'/api/preview':id.startsWith('trial-')?'/api/trials/'+id:'/runs/'+id);if(seq!==ticket)return;
+  history.replaceState(null,'',exec?'?trial='+id:location.pathname);
+  $('title').textContent=data.flow?.flow_name||data.event?.title||data.input?.title||'历史回放';
+  $('note').textContent=exec?[labels[data.status]||data.status,id,data.debug?'完整调试 · 临时表单，不写业务宽表':'运行快照',data.result?.published===false?'未发布':''].filter(Boolean).join('　·　'):`当前配置　/　V${data.flow.version}　/　${labels[data.flow.status]||data.flow.status}　/　${data.nodes.length} 个节点`;
+  $('error').textContent=data.error||data.warning||'';
+  if(catalog){showCatalog(data);return}
+  draw(data,id);
+  if(exec&&['running','queued','processing','pending','claimed'].includes(data.status))timer=setTimeout(()=>load(true,id,true),2500);
+ }catch(e){if(seq===ticket){$('note').textContent='';$('error').textContent=e.message}}
+}
+$('config').onclick=()=>load(false);$('runs').onclick=()=>load(true);$('catalog').onclick=()=>load(false,'',false,true);$('refresh').onclick=()=>load(running,running?runList.value:'',false,catalogMode);runList.onchange=()=>load(true,runList.value);
+$('start').onclick=async()=>{if(!confirm('从头执行 V4 全流程，按条件选择分支。真实千问会产生费用，使用临时表单，不覆盖业务结果、不发布。继续？'))return;$('start').disabled=true;try{const key=sessionStorage.getItem('full-debug-request')||crypto.randomUUID();sessionStorage.setItem('full-debug-request',key);const job=await api('/api/trials/'+key,'POST');sessionStorage.removeItem('full-debug-request');selected='';await load(true,job.id)}catch(e){$('error').textContent=e.message}finally{$('start').disabled=false}};
+$('events').onclick=()=>{
+ clearTimeout(timer);const ticket=++seq;tree.replaceChildren();panel.replaceChildren();$('error').textContent='';
+ for(const key of ['config','runs','catalog','events'])$(key).setAttribute('aria-current',String(key==='events'));
+ runList.hidden=$('start').hidden=$('refresh').hidden=true;$('title').textContent='事件库 · 首轮联调';
+ $('note').textContent='模拟 Java 查询 → 原生队列 → 按版本取事件 → 理解、分类、方向、匹配、风险、图谱、走势。不创建研判任务。';
+ if(!document.documentElement.dataset.api){add(panel,'p','当前服务为旧版，需切换新版后端后使用。');return}
+ const eid=add(tree,'select','');for(const [v,t] of [['EVT-CORN-001','原始玉米事件'],['SAMPLE-CORN','合成样例 · 非真实资讯']])eid.add(new Option(t,v));
+ const check=add(tree,'button','查询事件与规则（免费）','node'),start=add(tree,'button','执行事件库首轮（收费）','node');start.disabled=true;
+ const rid=add(tree,'input','');rid.placeholder='输入 Java 请求号或事件运行编号';rid.style.cssText='width:100%;padding:10px;margin-top:16px';rid.value=sessionStorage.getItem('event-run')||'';
+ const query=add(tree,'button','查询执行步骤','node');
+ let rev=0;const render=async fn=>{const r=++rev;$('error').textContent='';panel.replaceChildren();try{const d=await fn();if(ticket!==seq||rev!==r)return;
+ if(d.id){
+  const passed=d.通过步数??d.步骤.filter(s=>s.记录?.status==='completed'&&s.记录?.校验==='通过').length;
+  add(panel,'h2',`业务：${d.业务状态} · ${passed}/${d.步骤.length} 步通过`);
+  add(panel,'p',`队列作业：${labels[d.status]||d.status} · ${d.id}`,'code');
+  const failed=d.步骤.find(s=>s.状态==='失败'||s.记录?.status==='failed');
+  if(failed)add(panel,'p',`中止位置：${failed.步骤} · ${failed.记录?.校验||'请核对原生步骤记录'}`,'accent');
+  block('受理参数',d.受理参数,true);block('规则快照',d.规则快照,true);block('提示词摘要',d.提示词摘要,true);
+  for(const [i,s] of d.步骤.entries()){
+   const x=s.记录, state=s.状态||labels[x?.status]||'暂无持久化记录';
+   const box=add(panel,'details','');box.open=s===failed;
+   add(box,'summary',`${i+1}. ${s.步骤} · ${state}${x?.duration_ms!=null?' · '+x.duration_ms+' 毫秒':''}`);
+   if(!x){add(box,'p',state);continue}
+   for(const [label,value] of [['复用来源',x.复用来源],['实际输入',x.input],['处理说明',x.说明],['模型返回',x.模型返回],['校验结果',x.校验],['标准输出',x.output]]){
+    if(value==null)continue;add(box,'h3',label);add(box,'pre',pretty(value));
+   }
+  }
+ }
+ else{start.disabled=!d.通过;add(panel,'h2',d.通过?'输入预检通过':'输入预检未通过');block('原因',d.原因);block('计划步骤（未执行）',d.步骤.join(' → '));block('模拟 Java 规则',d.业务规则);block('事件输入',d.事件)}
+ }catch(e){if(ticket===seq&&r===rev)$('error').textContent=e.message}};
+ const root='/api/event-library';eid.onchange=()=>{rev++;start.disabled=true;panel.replaceChildren()};check.onclick=()=>{start.disabled=true;render(()=>api(`${root}/events/${eid.value}?business_version=v1`))};
+ query.onclick=()=>render(()=>{const id=rid.value.trim().toLowerCase();if(/^event-[a-f0-9]{32}$/.test(id))return api(root+'/runs/'+id);if(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))return api(root+'/requests/'+id);throw Error('请输入完整的请求号（UUID）或运行编号（event-开头）')});
+ start.onclick=async()=>{if(!confirm('将向已配置的真实模型发送事件与华泰提示词，调用会产生费用。仅调试，不写业务表。继续？'))return;
+ const key='pending-event-'+eid.value,uuid=sessionStorage.getItem(key)||crypto.randomUUID();sessionStorage.setItem(key,uuid);start.disabled=true;eid.disabled=check.disabled=true;
+ try{const res=await fetch(root+'/runs',{method:'POST',headers:{'Content-Type':'application/json','X-Pilot':'v3','X-Debug':'event-library'},body:JSON.stringify({request_id:uuid,flow_code:'event-library',event_id:eid.value,business_version:'v1'})});const job=await res.json();if(!res.ok)throw Error(job.detail||'受理失败');sessionStorage.removeItem(key);sessionStorage.setItem('event-run',job.id);if(ticket===seq){rid.value=job.id;query.click()}}catch(e){if(ticket===seq)$('error').textContent=e.message}finally{eid.disabled=check.disabled=false}};
+ add(panel,'p','先查询已有事件，核对 03 抽取字段。缺项不补造；可切换合成样例。查询步骤不会调用模型。','accent');
+};
+const initial=new URLSearchParams(location.search).get('trial')||location.hash.slice(1);if(location.hash==='#events'){
+ const replayId=new URLSearchParams(location.search).get('event');
+ if(/^event-[a-f0-9]{32}$/.test(replayId||''))sessionStorage.setItem('event-run',replayId);
+ $('events').click();
+ if(replayId&&document.documentElement.dataset.api)tree.lastElementChild.click();
+}else load(!!initial,initial);
 </script></html>

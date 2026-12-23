@@ -1,9 +1,9 @@
 from fastapi.testclient import TestClient
-from judgment_agent.runtime.history91 import app
+from judgment_agent.runtime.demo_api import app
 
 
 def test_public_source():
-    from judgment_agent.runtime.history91 import SOURCE
+    from judgment_agent.runtime.demo_api import SOURCE
 
     assert 'phase2' not in SOURCE and 'mock_business' not in SOURCE
     assert all('public.' + t in SOURCE for t in ('agno_jobs', 'agno_runs', 'agno_sessions', 'judgment_wide'))
@@ -40,7 +40,9 @@ def test_legacy_bootstrap_blocked():
 
 def test_history_only():
     with TestClient(app, base_url='http://127.0.0.1', client=('127.0.0.1', 8000)) as c:
-        assert '历史回放' in c.get('/').text
+        html = c.get('/').text
+        assert all(label in html for label in ('流程编排', '流程执行', '历史回放', '函数目录', '上游交接', '实际输入', '处理过程', '实际输出', '校验明细', '下游交接'))
+        assert 'location.port' not in html and 'data-history' not in html
         assert c.get('/runs').status_code == 403
         c.headers['X-Pilot'] = 'v3'
         assert c.post('/runs/new').status_code == 405

@@ -49,8 +49,8 @@ def preview(c):
         WHERE tenant_id='demo' AND flow_code='corn-judgment' AND version=4""").fetchone()
     if not flow:
         raise ValueError('尚未导入流程')
-    nodes = ordered(c.execute("""SELECT node_code,node_name,node_type,parent_code,slot,position,
-      config->'binding' AS binding,contract,remark FROM public.orchestration_node
+    nodes = ordered(c.execute("""SELECT tenant_id,flow_code,version,node_code,node_name,node_type,parent_code,slot,position,
+      config,contract,remark FROM public.orchestration_node
       WHERE tenant_id='demo' AND flow_code='corn-judgment' AND version=4""").fetchall())
     people = c.execute("""SELECT a.id,a.name,a.enabled,v.version,v.status,v.model_ref
         FROM public.agent a LEFT JOIN LATERAL (SELECT version,status,model_ref FROM public.agent_version
@@ -67,5 +67,5 @@ def preview(c):
     if flow['status'] != 'PUBLISHED':
         blockers.append('流程未发布')
     if not any(p['enabled'] and p['status'] == 'PUBLISHED' and p['model_ref'] for p in people):
-        blockers.append('没有已启用且绑定模型的分析师版本')
+        blockers.append('正式流程缺少已发布且启用、已绑定模型的分析师版本（专项试运行可用草稿）')
     return {'flow': flow, 'nodes': nodes, 'people': people, 'blockers': blockers}

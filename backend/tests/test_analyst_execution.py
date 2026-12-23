@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from judgment_agent.workflows.v14_rounds import freeze_plan, rounds
+from judgment_agent.workflows.analyst_execution import freeze_plan, rounds
 
 
 def test_missing_plugin_is_not_failure():

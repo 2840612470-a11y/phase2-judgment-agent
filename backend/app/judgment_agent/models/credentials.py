@@ -41,13 +41,43 @@ def install(c, key):
       VALUES ('demo',%s,%s,%s,'千问 3.6 Plus')""", (MODEL, CREDENTIAL, MODEL))
 
 
-def probe(connect):
+def model_pin(row):
+    if not row or not row['enabled'] or row['connection_status'] != 'PASS':
+        raise ValueError('模型未启用或连接未通过')
+    params = row['params']
+    bounds = {'temperature': (0, 2), 'top_p': (0, 1), 'max_completion_tokens': (1, 8192)}
+    for name, value in params.items():
+        if (name not in bounds or type(value) not in (float, int)
+                or not bounds[name][0] <= value <= bounds[name][1]
+                or (name == 'max_completion_tokens' and type(value) is not int)):
+            raise ValueError('模型参数不受支持')
+    return {'model_id': MODEL, 'revision': row['mr'], 'credential_revision': row['kr'], 'params': params}
+
+
+def runtime_model(connect, pin):
+    from agno.models.openai import OpenAIChat
+
     with connect() as c:
-        row = c.execute("""SELECT m.revision AS mr,k.revision AS kr,k.api_key_encrypted,k.api_base
+        row = lookup(c)
+    if model_pin(row) != pin:
+        raise ValueError('运行期间模型配置已变更')
+    return OpenAIChat(id=pin['model_id'], base_url=row['api_base'], api_key=reveal(row['api_key_encrypted']),
+                      timeout=60, max_retries=0, role_map={'system': 'system', 'developer': 'system'},
+                      extra_body={'enable_thinking': False, 'response_format': {'type': 'json_object'}},
+                      **pin['params'])
+
+
+def lookup(c):
+    return c.execute("""SELECT m.enabled,m.connection_status,m.params,m.revision AS mr,k.revision AS kr,k.api_key_encrypted,k.api_base
           FROM public.model m JOIN public.model_credential k ON k.tenant_id=m.tenant_id AND k.id=m.credential_id
           WHERE m.tenant_id='demo' AND m.id=%s AND m.model_id=%s AND k.id=%s AND k.scope='SYSTEM'
           AND k.provider='aliyun_maas' AND k.api_format='openai' AND k.api_base=%s""",
                         (MODEL, MODEL, CREDENTIAL, ENDPOINT)).fetchone()
+
+
+def probe(connect):
+    with connect() as c:
+        row = lookup(c)
     if not row:
         raise HTTPException(409, '未配置或端点不在许可范围')
     key = reveal(row['api_key_encrypted'])

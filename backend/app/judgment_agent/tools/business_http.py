@@ -7,13 +7,25 @@ class BusinessHttpError(RuntimeError):
     pass
 
 
+def verify_unit(receipt, results, key, unit, fields):
+    if not isinstance(results, dict):
+        raise BusinessHttpError('缺少独立回读')
+    if receipt is None and unit not in results:
+        return False
+    if (not isinstance(receipt, dict) or receipt.get('receipt_id') != key
+            or receipt.get('unit_key') != unit or receipt.get('fields') != fields
+            or results.get(unit) != fields):
+        raise BusinessHttpError('回执与业务字段不一致，禁止重算')
+    return True
+
+
 class BusinessHttpClient:
     """演示业务服务的 HTTP 适配：只发固定操作枚举，不接受表名/列名/SQL。"""
 
-    def __init__(self, base_url: str, token: str, timeout: float = 5.0):
+    def __init__(self, base_url: str, token: str, timeout: float = 5.0, *, pilot=False):
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"), timeout=httpx.Timeout(timeout), trust_env=False,
-            headers={"Authorization": f"Bearer {token}"})
+            headers={"Authorization": f"Bearer {token}", **({'X-Pilot': 'v3'} if pilot else {})})
         self.write_requests = 0
 
     def close(self) -> None:
@@ -80,6 +92,10 @@ class BusinessHttpClient:
             "task_id": task_id, "business_version": business_version, "unit_key": unit_key,
             "fields": fields, "idempotency_key": idempotency_key})
 
+    def save_stage(self, task, stage, value):
+        return self._request('POST', '/demo/stages/' + stage, write=True,
+                             json_body={**task, 'value': value})
+
     def lookup_receipt(self, key: str) -> dict | None:
         data = self.http_get(f'/demo/receipts/{key}')
         if data == {'status': 'absent'}:
@@ -92,6 +108,29 @@ class BusinessHttpClient:
 
     def read_form(self, task_id: str, *, business_version: str) -> dict:
         return self._request("GET", f"/demo/tasks/{task_id}/form")
+
+    def submit_verified(self, *, task_id, business_version, unit_key, fields, idempotency_key):
+        def check():
+            receipt = self.lookup_receipt(idempotency_key)
+            form = self.read_form(task_id, business_version=business_version)
+            for record in [form] + ([] if receipt is None else [receipt]):
+                if record.get('task_id') != task_id or record.get('business_version') != business_version:
+                    raise BusinessHttpError('任务身份不符')
+            return verify_unit(receipt, form.get('groups', {}).get('analyst_results'),
+                               idempotency_key, unit_key, fields)
+
+        if check():
+            return 'reused'
+        try:
+            self.write_analysis(task_id=task_id, business_version=business_version, unit_key=unit_key,
+                                fields=fields, idempotency_key=idempotency_key)
+        except BusinessHttpError:
+            if check():
+                return 'recovered'
+            raise
+        if not check():
+            raise BusinessHttpError('提交后无回执')
+        return 'verified'
 
     def verify_write(self, *, task_id: str, business_version: str, unit_key: str,
                      expected_fields: dict) -> bool:

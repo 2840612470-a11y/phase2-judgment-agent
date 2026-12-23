@@ -1,5 +1,5 @@
 ALLOWED_ANALYSIS_FIELDS = frozenset({
-    "topic_no", "analyst_id", "summary", "indicator_value", "indicator_unit", "source",
+    "topic_no", "analyst_id", "summary", "indicator_value", "indicator_unit", "source", "status", "references",
 })
 FIELD_TYPES = {
     "topic_no": int,
@@ -8,6 +8,8 @@ FIELD_TYPES = {
     "indicator_value": (int, float),
     "indicator_unit": str,
     "source": str,
+    "status": str,
+    "references": list,
 }
 
 

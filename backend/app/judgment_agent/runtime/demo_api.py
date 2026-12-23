@@ -27,24 +27,66 @@ SOURCE = """
 """
 
 
-def connect(write=False):
+def db_url():
     url = make_url(dotenv_values(ROOT.parents[3] / '.env.91', interpolate=False)['JUDGMENT_DATABASE_DSN'])
     if (url.host, url.port, url.database, url.username) != ('10.88.24.91', 5432, 'judgment', 'deerflow'):
         raise HTTPException(503, '开发库目标不符')
+    if url.query:
+        raise ValueError('禁止额外连接参数')
+    return url
+
+
+def connect(write=False):
+    url = db_url()
     return psycopg.connect(**url.translate_connect_args(database='dbname', username='user'),
                            connect_timeout=5, row_factory=dict_row,
                            options='-c statement_timeout=8000 -c default_transaction_read_only=' + ('off' if write else 'on'))
 
 
-@app.get('/v14/preview')
+def trial_app():
+    import secrets
+
+    from demo.business_service.public_api import routes as business_routes
+
+    from judgment_agent.runtime.trial_runtime import routes
+
+    token = secrets.token_urlsafe(32)
+    app.include_router(business_routes(connect, token))
+    router, lifespan = routes(connect, db_url(), token)
+    app.include_router(router, prefix='/api')
+    app.include_router(router, prefix='/v14', include_in_schema=False)  # 兼容旧联调客户端
+    app.router.lifespan_context = lifespan
+    return app
+
+
+@app.get('/api/preview')
+@app.get('/v14/preview', include_in_schema=False)
 def preview_config():
     from judgment_agent.core.public_config import preview
 
     with connect() as c:
         try:
-            return safe(preview(c))
+            from judgment_agent.runtime.trial_runtime import freeze
+            from judgment_agent.workflows.native_rules import REFS
+            data = preview(c)
+            data['native_refs'] = {kind: sorted(names) for kind, names in REFS.items()}
+            try:
+                from judgment_agent.workflows.judgment_workflow import assemble
+                snap = freeze(connect, full=True, current=c)
+                projection = {}
+                assemble('preview', snap, None, {}, None, {}, None, None, None, projection=projection)
+                data.update(model=snap['model'], prompts=snap['prompts'], people=list(snap['people'].values()),
+                            assembly=projection, arrivals=snap['arrivals'])
+            except ValueError as exc:
+                data['warning'] = str(exc)
+            return safe(data)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
+
+
+@app.get('/demo/arrivals/EVT-CORN-001')
+def arrivals():
+    return {'event_id': 'EVT-CORN-001', 'tonnes': 2380, 'change_pct': -12, 'source': 'SYNTHETIC'}
 
 
 @app.get('/model')
@@ -62,6 +104,39 @@ async def configure(action: str, request: Request):
 
     if request.headers.get('origin') != 'http://' + request.headers['host']:
         raise HTTPException(403)
+    if action == 'mount-arrivals':
+        from judgment_agent.runtime.trial_runtime import arrival_path
+
+        with connect(write=True) as c:
+            tool = c.execute("""SELECT v.config FROM public.capability p JOIN public.capability_version v
+              ON p.tenant_id=v.tenant_id AND p.id=v.capability_id WHERE p.tenant_id='demo'
+              AND p.id='query_arrivals' AND p.kind='PLUGIN' AND v.version=1 AND v.status='DRAFT' FOR UPDATE""").fetchone()
+            if not tool:
+                raise HTTPException(409, '缺少指定的插件草稿')
+            try:
+                arrival_path(tool['config'])
+            except ValueError:
+                raise HTTPException(409, '取数协议不匹配') from None
+            c.execute("UPDATE public.capability SET enabled=true WHERE tenant_id='demo' AND id='query_arrivals'")
+            if c.execute("""UPDATE public.agent_version SET resources='[{"id":"query_arrivals","version":1}]'
+              WHERE tenant_id='demo' AND status='DRAFT' AND resources='[]' AND version=2
+              AND agent_id IN ('market_analyst','data_analyst')""").rowcount != 2:
+                raise HTTPException(409, '资源已配置或草稿变化，未覆盖')
+        return {'mounted': True}
+    if action == 'enable-trial':
+        with connect(write=True) as c:
+            if c.execute("""UPDATE public.model SET enabled=true,revision=revision+1
+              WHERE tenant_id='demo' AND id='qwen3.6-plus' AND credential_id='demo-maas-win'
+              AND connection_status='PASS' AND NOT enabled""").rowcount != 1:
+                raise HTTPException(409, '模型未通过连接测试或已启用')
+            if c.execute("""UPDATE public.agent_version SET model_ref='qwen3.6-plus'
+              WHERE tenant_id='demo' AND status='DRAFT' AND model_ref IS NULL AND
+              (agent_id,version) IN (('market_analyst',2),('policy_analyst',1),('data_analyst',2),('technical_analyst',1))""").rowcount != 4:
+                raise HTTPException(409, '分析师草稿已变更，未覆盖')
+            if c.execute("""UPDATE public.agent SET enabled=true WHERE tenant_id='demo' AND category_id='玉米'
+              AND id IN ('market_analyst','policy_analyst','data_analyst','technical_analyst')""").rowcount != 4:
+                raise HTTPException(409, '分析师清单不符')
+        return {'status': 'enabled'}
     if action == 'test':
         try:
             return await to_thread(probe, connect)
@@ -98,17 +173,20 @@ async def local(request: Request, call_next):
 @app.get('/')
 def page():
     html = (ROOT.parents[1] / 'web' / 'pilot.html').read_text(encoding='utf-8')
-    return HTMLResponse(html.replace('<main>', '<main data-history>')
-                        .replace('V3 联调', 'V1.4 预检与历史回放').replace('V3　/　研判联调', '91　/　V1.4 预检与历史回放')
-                        .replace('新建运行会产生模型费用。前三环节写演示宽表，完整流程写模拟任务与表单，不发布报告。',
-                                 '只读 · 仅展示已完成的前三环节。未启动新任务，不产生费用。'))
+    return HTMLResponse(html.replace('<html lang="zh-CN"', '<html lang="zh-CN" data-api="/api"', 1))
 
 
 @app.get('/runs')
 def recent():
     with connect() as c:
-        return c.execute("SELECT j.id AS run_id,h.doc->>'created_at' AS created_at" + SOURCE
-                         + ' ORDER BY created_at DESC LIMIT 30').fetchall()
+        return c.execute("SELECT j.id AS run_id,j.created_at,j.status,'历史' AS kind" + SOURCE + """
+            UNION ALL SELECT id,created_at,status,
+              CASE WHEN payload->>'debug'='true' THEN '完整调试'
+                   WHEN payload#>'{frozen,nodes}' IS NOT NULL THEN '完整' ELSE '专项' END
+            FROM public.agno_jobs WHERE deployment_id='demo-v14-analyst' AND user_id='ops'
+              AND session_id=id AND id ~ '^trial-[a-f0-9]{32}$'
+              AND payload#>>'{frozen,event,tenant_id}'='demo'
+            ORDER BY created_at DESC LIMIT 50""").fetchall()
 
 
 @app.get('/runs/{rid}')

@@ -57,14 +57,23 @@ async def parallel(items, call):
     async def checked(item):
         return item['unit_key'] in results
 
+    errors = {}
+
     async def run(item):
-        results[item['unit_key']] = await call(item)
+        key = item['unit_key']
+        try:
+            results[key] = await call(item)
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
+            errors[key] = type(exc).__name__
+            results[key] = None
 
     await dispatch_plan({'units': items}, batch_size=4, verified=checked, analyze=run)
+    if errors:
+        raise ValueError('并行调用失败: ' + ', '.join(f'{k} ({v})' for k, v in errors.items()))
     return {i['unit_key']: results[i['unit_key']] for i in items}
 
 
-async def rounds(plugins, topics, indicators, invoke, *, on_plan=None):
+async def collect_reports(plugins, topics, indicators, invoke):
     if not plugins or not topics:
         raise ValueError('缺少候选分析师或题目')
     shared = {'topics': topics, 'indicators': indicators}
@@ -76,8 +85,17 @@ async def rounds(plugins, topics, indicators, invoke, *, on_plan=None):
 
     reports = await parallel([{'unit_key': role} for role in plugins], report)
     plan = freeze_plan(reports, set(topics), plugins, {x['code'] for x in indicators})
+    return {'reports': reports, 'plan': plan}
+
+
+async def rounds(plugins, topics, indicators, invoke, *, on_plan=None):
+    collected = await collect_reports(plugins, topics, indicators, invoke)
     if on_plan:
-        await on_plan(deepcopy(reports), deepcopy(plan))
+        await on_plan(deepcopy(collected['reports']), deepcopy(collected['plan']))
+    return await execute_plan(topics, invoke, **collected)
+
+
+async def execute_plan(topics, invoke, *, reports, plan, persist=None):
     if not plan['units']:
         raise ValueError('无可执行认领，禁止汇合')
 
@@ -89,6 +107,8 @@ async def rounds(plugins, topics, indicators, invoke, *, on_plan=None):
             raise ValueError('无贡献理由不足20字')
         if answer.status == '已输出' and not answer.references:
             raise ValueError('缺少引用')
+        if persist:
+            await persist(unit, answer.model_dump())
         return answer.model_dump()
 
     results = await parallel(plan['units'], analyze)
