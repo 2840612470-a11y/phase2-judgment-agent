@@ -152,6 +152,35 @@ class DecisionTest(unittest.TestCase):
         self.dialog.assert_not_called()
 
 
+    def test_staged_evidence(self):
+        (self.root/self.ev).write_text('staged evidence\n')
+        self.git('add', self.ev)
+        head = approval.git('rev-parse','HEAD')
+        with contextlib.redirect_stdout(io.StringIO()):
+            approval.apply('jf-demo','explore',self.ev,'自动检查：证据已提交','Local','fixture-staged-1',head,True)
+        rows = self.rows()
+        self.assertEqual([r['action'] for r in rows],['pass','approve'])
+        self.assertEqual([r['confirmation'] for r in rows],['auto-check','auto-check'])
+        self.assertEqual(rows[0]['commit'], head)
+
+    def test_unstaged_untracked_and_mixed_rejected(self):
+        (self.root/self.ev).write_text('unstaged change\n')
+        head = approval.git('rev-parse','HEAD')
+        with self.assertRaisesRegex(ValueError,'暂存'):
+            with contextlib.redirect_stdout(io.StringIO()):
+                approval.apply('jf-demo','explore',self.ev,'自动检查：证据已提交','Local','fixture-staged-2',head,True)
+        self.git('add', self.ev)
+        (self.root/'other.txt').write_text('untracked\n')
+        with self.assertRaisesRegex(ValueError,'暂存'):
+            with contextlib.redirect_stdout(io.StringIO()):
+                approval.apply('jf-demo','explore',self.ev,'自动检查：证据已提交','Local','fixture-staged-3',head,True)
+        (self.root/'other.txt').unlink()
+        (self.root/self.ev).write_text('modified after add\n')
+        with self.assertRaisesRegex(ValueError,'暂存'):
+            with contextlib.redirect_stdout(io.StringIO()):
+                approval.apply('jf-demo','explore',self.ev,'自动检查：证据已提交','Local','fixture-staged-4',head,True)
+        self.assertFalse(self.file.exists())
+
     def test_all_stages(self):
         d='openspec/changes/jf-demo/'
         paths=[d+x for x in ('explore.md','proposal.md','specs/demo/spec.md','design.md','tasks.md')]+['docs/superpowers/plans/2026-12-16-jf-demo.md',d+'implementation.md',d+'verify.md','openspec/changes/archive/2026-12-16-jf-demo/tasks.md']

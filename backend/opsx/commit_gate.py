@@ -40,9 +40,9 @@ def install():
         entry.write_text(body)
     entry.chmod(0o755)
     config = private/'jf-hooks.config'
-    git('config','--file',str(config),'core.hooksPath',str(target))
+    git('config','--file',config.as_posix(),'core.hooksPath',target.as_posix())
     if active != target:
-        git('config','--local',f'includeIf.gitdir:{private}.path',str(config))
+        git('config','--local',f'includeIf.gitdir:{private.as_posix()}.path',config.as_posix())
     gate.require(Path(git('rev-parse','--path-format=absolute','--git-path','hooks'))==target,'未启用')
     print('Installed:',entry)
 
