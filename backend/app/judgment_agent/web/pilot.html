@@ -6,7 +6,7 @@
 @media(max-width:780px){header{gap:10px;justify-content:space-between}header small{display:none}nav{gap:0}article{grid-template-columns:1fr}aside{height:32vh}section{height:auto;padding:16px}nav button{padding:14px 7px}header strong{font-size:14px}main{padding:14px}}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:12px}.pair>div{min-width:0}.pair pre{font-size:12px;max-height:360px;overflow:auto}.node{padding-block:5px}.node[aria-current=true]{outline:1px solid #60b3a1;outline-offset:-1px}
 </style>
-<header><strong>智能体基座</strong><nav><button id="config">流程编排</button><button id="runs">流程执行</button><button id="catalog">函数目录</button><button id="events">事件库联调</button></nav><small>开发库　/　模拟业务数据</small></header>
+<header><strong>智能体基座</strong><nav><button id="config">流程编排</button><button id="runs">流程执行</button><button id="catalog">函数目录</button><button id="events">事件库联调</button><button hidden id="business">业务 HTTP</button><button hidden id="live">真实运行与回放</button></nav><small>开发库　/　模拟业务数据</small></header>
 <main><div class="bar"><h1 id="title">玉米事件研判</h1><select id="recent" aria-label="历史回放" hidden></select><button id="start">从头运行完整流程</button><button id="refresh">刷新</button></div>
 <p id="note" role="status"></p><p id="error" role="alert"></p><article><aside id="tree" aria-label="流程节点"></aside><section id="detail"></section></article></main>
 <script>
@@ -183,9 +183,32 @@ $('events').onclick=()=>{
  }
  add(panel,'p','先查询已有事件，核对 03 抽取字段。缺项不补造；可切换合成样例。查询步骤不会调用模型。','accent');
 };
+async function send(path,body){const r=await fetch(path,{method:'POST',headers:{'X-Pilot':'v3','Content-Type':'application/json'},body:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'请求被拒绝');return data}
+function consoleTab(id,title,note){++seq;tree.replaceChildren();panel.replaceChildren();$('error').textContent='';$('title').textContent=title;$('note').textContent=note;for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-current',String(b.id===id));return seq}
+function businessUI(){
+ const business=$('business'),live=$('live');business.hidden=live.hidden=false;
+ business.onclick=async()=>{const t=consoleTab('business','业务 HTTP 调试台','BusinessHttpClient · 自动发现公开方法 · 本机模拟 Java · 仅开放标记过的只读方法');
+ try{const methods=await api('/api/business/methods');if(t!==seq)return;
+ const filter=add(tree,'input','');filter.placeholder='搜索中文名称或函数名';filter.style.cssText='width:100%;padding:10px;margin-bottom:12px';
+ const list=add(tree,'div','');let active;
+ const draw=()=>{list.replaceChildren();for(const m of methods.filter(x=>(x.label+x.name).toLowerCase().includes(filter.value.toLowerCase()))){
+ const b=add(list,'button',m.label,'node'+(m.enabled?' good':''));add(b,'small',m.enabled?'可试调':'仅查看');add(list,'div',m.name,'code');
+ b.onclick=()=>{active=m;for(const x of list.querySelectorAll('button'))x.setAttribute('aria-current',String(x===b));panel.replaceChildren();add(panel,'h2',m.label);add(panel,'pre',m.name+m.signature);if(!m.enabled){add(panel,'p','该方法未开放独立试调。写入类操作需经业务流程、权限和幂等校验。','accent');return}
+ add(panel,'h3','请求参数 · JSON');const box=add(panel,'textarea','');box.value=pretty(m.example);box.style.cssText='width:100%;min-height:180px;padding:14px;font:13px/1.6 Consolas,monospace;border:1px solid #ccdadd;border-radius:8px';
+ const btn=add(panel,'button','发送只读请求');const reset=add(panel,'button','恢复示例');reset.onclick=()=>box.value=pretty(m.example);const out=add(panel,'div','');
+ btn.onclick=async()=>{btn.disabled=true;out.replaceChildren();try{const d=await send('/api/business/methods/'+m.name,JSON.parse(box.value));if(active!==m||t!==seq)return;for(const call of d.calls){add(out,'p',`${call.status} · ${call.method} ${call.path} · ${call.duration_ms} ms`,'accent');if(call.body)add(out,'pre',pretty(call.body))}add(out,'h3','返回结果');add(out,'pre',pretty(d.result))}catch(e){add(out,'p',e.message)}finally{btn.disabled=false}}};
+ }};filter.oninput=draw;draw();list.querySelector('button')?.click()}catch(e){$('error').textContent=e.message}};
+ live.onclick=async()=>{const t=consoleTab('live','事件库 · 真实运行与回放','91 开发库 · Agno 持久队列 · 真实千问（收费） · 合成事件与模拟 Java · 不发布');
+ const start=add(tree,'button','新建千问联调（收费）','node');const key=add(tree,'input','');key.placeholder='输入请求 UUID 或运行号';key.style.cssText='width:100%;padding:10px;margin:10px 0';const query=add(tree,'button','查询 / 刷新','node');const history=add(tree,'div','');let rev=0;
+ async function show(id){const n=++rev;key.value=id;try{const d=await api('/api/event-live/runs/'+encodeURIComponent(id));if(n!==rev||t!==seq)return;panel.replaceChildren();add(panel,'h2',d.业务状态);add(panel,'p',`${d.id} · ${labels[d.status]||d.status} · 实际模型请求预占 ${d.模型次数} 次`,'code');block('规则快照',d.规则,true);block('流程结构',d.编排,true);block('预算与重试',d.调用,true);block('业务 HTTP 记录',d.HTTP,true);for(const s of d.步骤){const el=add(panel,'details','');el.open=s.status==='failed';add(el,'summary',s.name+' · '+(labels[s.status]||s.status));for(const [label,x] of [['01 上游交接',s.上游],['02 实际输入',s.input],['03 处理过程',s.说明||(s.duration_ms!=null?s.duration_ms+' ms':s.status)],['04 实际输出',s.output],['05 校验明细',s.校验],['06 下游交接',s.下游]])if(x!=null){add(el,'h3',label);add(el,'pre',pretty(x))}}}catch(e){$('error').textContent=e.message}}
+ query.onclick=()=>show(key.value.trim());start.onclick=async()=>{if(!confirm('合成事件将调用收费千问，仅写开发库执行记录。确定？'))return;start.disabled=true;try{const id=sessionStorage.getItem('live-pending')||crypto.randomUUID();sessionStorage.setItem('live-pending',id);const r=await send('/api/event-live/runs',{request_id:id});sessionStorage.removeItem('live-pending');await show(r.id)}catch(e){$('error').textContent=e.message}finally{start.disabled=false}};
+ try{const rows=await api('/api/event-live/runs');if(t!==seq)return;add(history,'h3','最近运行');for(const r of rows){const b=add(history,'button',(labels[r.status]||r.status)+' · '+r.id.slice(-12),'node');b.onclick=()=>show(r.id)}if(rows.length&&!key.value)await show(rows[0].id)}catch(e){$('error').textContent=e.message}};
+ if(location.hash==='#live')live.click();else if(location.hash!=='#events')business.click();
+}
 const initial=new URLSearchParams(location.search).get('trial')||location.hash.slice(1);if(document.documentElement.dataset.preview){
  for(const k of ['config','runs','catalog'])$(k).hidden=true;
  $('events').click();
+ if(document.documentElement.dataset.console)businessUI();
 }else if(location.hash==='#events'){
  const replayId=new URLSearchParams(location.search).get('event');
  if(/^event-[a-f0-9]{32}$/.test(replayId||''))sessionStorage.setItem('event-run',replayId);

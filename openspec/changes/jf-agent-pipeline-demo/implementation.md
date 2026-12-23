@@ -36,6 +36,12 @@
 
 本机 `runtime/demo_api.py:preview_app` 仅监听 127.0.0.1:18795。`POST /api/event-library/preview` 固定合成样例，调用模拟 Java 批量规则接口，冻结阶段策略并校验摘要，再执行 Agno Parallel、Condition、Router。`workflows/event_parallel.py` 的模拟回包与本次预演计数不代表正式模型或持久化预算。候选、图谱及历史取自合成事件，不是独立业务查询；未替换 18794 的原收费链路。原生并行逆序、红线、无关、空图、超限和重试测试见 `backend/tests/test_event_parallel.py`。九组离线回归 69 通过，隔离库用例 1 个排除；本机预演 6/6，模拟进研判，零正式写入。真实 Prompt 合并、授权工具、持久化预占与恢复、独立 PG 版本和真实模型验收仍待实施。
 
+### 2026-12-23 综合联调与真实队列
+
+`demo.event_apps:console_app` 本机 18796，模拟 Java 与真实千问隔离。`demo/event-library/2` 11 节点、七份独立资源。18 个公开方法，六个只读样例 HTTP 200。首次 `event-32c1444caa9948eba84c0f3b04d3ca09` 判别三次结构失败，图谱成功，业务未放行。明确十字段 JSON Schema 后独立运行 `event-2173d9073565421586b84b221e34fbd8` 六步通过，五次模型调用无重试，六次业务 HTTP 均 200。合成事件中风险，模拟进研判，未创建任务或发布。重复提交与双编号回读一致，独立进程禁用模型后重建 Workflow，已校验步骤全部复用，预算不变。未做进程中途崩溃与租约接管验证。
+
+`backend/.venv/Scripts/python.exe -B -m pytest backend/tests -q --tb=line` 191 通过、66 跳过；协议调整后 `backend/tests/test_event_console.py backend/tests/test_event_parallel.py` 12 通过。`openspec validate jf-agent-pipeline-demo --strict` 通过。非正式 verify。
+
 ### 独立草稿增补
 
 91 开发库 `demo/event-library/1` 独立草稿已新增 8 个节点、7 份提示词版本。运行时以 PG 草稿取代本地文件，锁定有序节点与提示词摘要；新增图谱、走势两个 PRD 适配节点，模拟路径仅用于合成事件。原 25 节点未改。04 原文示例的“事件类型”在值与 08 一致时兼容为“内容类型”，原始模型输出保留。首轮失败和复用续跑分别保留作业，不修改原运行记录。仅合成样例允许复用，校验身份、事件、规则、模型、配置及原始步骤状态。未完成真实图谱、正式 Java、审核发布和全链验收。

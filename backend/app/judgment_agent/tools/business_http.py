@@ -1,4 +1,17 @@
+from contextvars import ContextVar
+from time import monotonic
 import httpx
+
+http_trace = ContextVar('business_http_trace', default=None)
+SAMPLE = {'event_id': 'SAMPLE-CORN', 'version': 'v1'}
+
+
+def debug_read(label, example):
+    """显式授权受控本地调试；未标记的公开方法仅展示签名。"""
+    def register(fn):
+        fn.debug_read = (label, example)
+        return fn
+    return register
 
 from judgment_agent.validators.mapping import FieldError, check_write_fields
 
@@ -35,8 +48,15 @@ class BusinessHttpClient:
                  write: bool = False) -> dict:
         if write:
             self.write_requests += 1
+        started = monotonic()
+        trace = http_trace.get()
+        if trace is not None:
+            entry = dict(method=method, path=path, body=json_body, status=None)
+            trace.append(entry)
         try:
             response = self._client.request(method, path, json=json_body)
+            if trace is not None:
+                entry.update(status=response.status_code, duration_ms=round((monotonic()-started)*1000))
         except httpx.TimeoutException as exc:
             raise BusinessHttpError("业务服务超时") from exc
         except httpx.HTTPError as exc:
@@ -60,6 +80,37 @@ class BusinessHttpClient:
             raise BusinessHttpError('宽表回读不一致')
         return dict(change, verified=True)
 
+    @debug_read('建档事件', SAMPLE)
+    def event_version(self, event_id, version):
+        return self.http_get(f'/demo/events/{event_id}/versions/{version}')
+
+    def _evidence(self, kind, event_id, version, **params):
+        obj = self._request('POST', '/demo/event-library/query/' + kind,
+                            json_body=dict(event_id=event_id, version=version, **params))
+        if (not isinstance(obj, dict) or (obj.get('tenant_id'), obj.get('event_id'), obj.get('version'), obj.get('kind'))
+                != ('demo', event_id, version, kind) or not isinstance(obj.get('rows'), list)):
+            raise BusinessHttpError('业务取数身份或返回结构不符')
+        return obj['rows']
+
+    @debug_read('同分类历史候选', {**SAMPLE, 'category':'供给'})
+    def history_candidates(self, event_id, version, category):
+        return self._evidence('history', event_id, version, category=category)
+
+    @debug_read('图谱候选路径', SAMPLE)
+    def graph_candidates(self, event_id, version):
+        return self._evidence('graph', event_id, version)
+
+    @debug_read('历史七日行情', {**SAMPLE, 'ids':['H-CORN-01']})
+    def market_history(self, event_id, version, ids):
+        return self._evidence('market', event_id, version, ids=ids)
+
+    @debug_read('走势参考事件', {**SAMPLE, 'category':'供给','topic':'玉米卸货暂停'})
+    def trend_history(self, event_id, version, category, topic):
+        return self._evidence('trend', event_id, version, category=category, topic=topic)
+
+    @debug_read('批量查询模块规则', {'request':{'request_id':'c7611523-a4d6-416c-9e71-f5a77bab0692',
+        'event_id':'SAMPLE-CORN','business_version':'v1','flow_code':'event-library',
+        'scopes':[{'module':'event_library','stages':['event_judge','graph_path','initial_judge','release']}]}})
     def batch_rules(self, request: dict) -> dict:
         return self._request('POST', '/demo/internal/module-rules/batch-resolve', json_body=request)
 

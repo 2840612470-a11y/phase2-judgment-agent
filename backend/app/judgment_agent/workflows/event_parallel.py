@@ -90,8 +90,11 @@ async def judge(event, budget):
     src, eid = event['extraction'], event['event_id']
     u, category, direction, reason = await budget.call('judge', {'事件': src, '品种': event['variety']},
                                                         lambda raw: _classification(raw, src))
-    budget.tool()
-    candidates = event.get('candidates')
+    if hasattr(budget, 'query'):
+        candidates = await budget.query('history_candidates', category=category)
+    else:
+        budget.tool()
+        candidates = event.get('candidates')
     if not isinstance(candidates, list):
         raise ValueError('缺少候选查询证据')
     history = {}
@@ -103,7 +106,14 @@ async def judge(event, budget):
         history[key] = item
     rows = await budget.call('match', {'id': eid, '事件': src, '候选': candidates},
                              lambda raw: matches(eid, list(history), raw)) if candidates else []
-    prices = [history[r['id']].get('price_chg_7d_aft') for r in rows if r['等级'] == '高']
+    ids = [r['id'] for r in rows if r['等级'] == '高']
+    if hasattr(budget, 'query') and ids:
+        market = await budget.query('market_history', ids=ids)
+        if len(market) != len(ids) or {m['id'] for m in market} != set(ids):
+            raise ValueError('行情覆盖范围不一致')
+        prices = [m.get('price_chg_7d_aft') for m in market]
+    else:
+        prices = [history[key].get('price_chg_7d_aft') for key in ids]
     prices = [p for p in prices if p is not None]
     if any(type(p) not in (int, float) or not math.isfinite(p) for p in prices):
         raise ValueError('历史行情非法')
@@ -117,21 +127,27 @@ async def judge(event, budget):
                 risk_reason=basis, source=u.来源, report_name=u.报告名称)
 
 
-async def run_preview(snap, client, invoke=sample_reply):
+def build_parallel(snap, client, trace, values, *, invoke=None, live=None):
     from judgment_agent.runtime.event_trials import read_event
     if snapshot_digest({k: v for k, v in snap.items() if k != 'digest'}) != snap['digest']:
         raise ValueError('规则快照被修改')
     req, stages = snap['request'], snap['stages']
     if req['event_id'] != 'SAMPLE-CORN' or snap['tenant_id'] != 'demo':
         raise ValueError('仅允许合成事件')
-    trace, values = {}, {}
-    labels = {'read': '读取建档事件', 'event_judge': '事件判别', 'graph_path': '图谱定位与传导',
-              'initial_judge': '走势初判', 'release': '检查放行规则', 'route': '模拟去向'}
+    def make_budget(stage, record):
+        return live.budget(stage, record) if live else PreviewBudget(stages[stage], record, invoke)
+    labels = LABELS
 
     def step(key, fn, name=None):
         async def run(step_input):
             started = monotonic()
-            record = trace[key] = {'status': 'running'}
+            record = trace[key] = {'status': 'running', 'name': labels[key]}
+            if live:
+                cached = await asyncio.to_thread(live.saved, key)
+                if cached:
+                    trace[key] = {**cached, '说明': '按原预算复用已校验步骤'}
+                    values[key] = cached['output']
+                    return StepOutput(content=trace[key])
             try:
                 value = await fn(record)
                 values[key] = value
@@ -140,13 +156,18 @@ async def run_preview(snap, client, invoke=sample_reply):
                 record.update(status='failed', 校验=str(exc) if type(exc) is ValueError else '输入或调用不合规')
             finally:
                 record['duration_ms'] = round((monotonic() - started) * 1000)
+            if live:
+                await asyncio.to_thread(live.save, key, record)
             return StepOutput(content=record, stop=key == 'read' and key not in values,
                               success=key != 'read' or key in values)
         return Step(name=name or key, executor=run, max_retries=0)
 
     async def read(record):
         record['input'] = req
-        event = await asyncio.to_thread(read_event, client, req['event_id'], req['business_version'])
+        if live:
+            event = await asyncio.to_thread(live.read)
+        else:
+            event = await asyncio.to_thread(read_event, client, req['event_id'], req['business_version'])
         validate_source(event)
         return event
 
@@ -154,13 +175,16 @@ async def run_preview(snap, client, invoke=sample_reply):
         event = values['read']
         record['input'] = {'事件': event['extraction'], '品种': event['variety']}
         record['说明'] = '08 理解、04 分类、05 方向 → 06 匹配（明确空候选跳过）→ 07 风险'
-        return await judge(event, PreviewBudget(stages['event_judge'], record, invoke))
+        return await judge(event, make_budget('event_judge', record))
 
     async def graph(record):
-        budget = PreviewBudget(stages['graph_path'], record, invoke)
-        budget.tool()
+        budget = make_budget('graph_path', record)
         event = values['read']
-        paths = event['graph_paths']
+        if live:
+            paths = await budget.query('graph_candidates')
+        else:
+            budget.tool()
+            paths = event['graph_paths']
         if not isinstance(paths, list) or any(not isinstance(p, list) or not p or not all(
                 isinstance(node, str) and node.strip() for node in p) for p in paths):
             raise ValueError('图谱候选无效')
@@ -177,9 +201,11 @@ async def run_preview(snap, client, invoke=sample_reply):
 
     async def trend(record):
         event = values['read']
-        data = record['input'] = {'事件': event['extraction'], '判别': values['event_judge'],
-            '图谱': values['graph_path'], '历史': event['trend_history'][:3]}
-        return await PreviewBudget(stages['initial_judge'], record, invoke).call(
+        j = values['event_judge']
+        history = await asyncio.to_thread(live.history, j) if live else event['trend_history'][:3]
+        data = record['input'] = {'事件': event['extraction'], '判别': j,
+            '图谱': values['graph_path'], '历史': history}
+        return await make_budget('initial_judge', record).call(
             'trend', data, lambda raw: validate_analysis('trend', raw, []))
 
     async def release(record):
@@ -209,11 +235,25 @@ async def run_preview(snap, client, invoke=sample_reply):
         record['input'] = select(None)
         return values.get('release', '待确认')
 
-    workflow = Workflow(id='preview-' + req['request_id'], name='event-library-preview', telemetry=False,
+    if live:
+        return live.assemble({'read': step('read', read), 'classify': step('event_judge', classify, 'classify'),
+            'graph_path': step('graph_path', graph), 'initial_judge': step('initial_judge', trend),
+            'release': step('release', release), **{k: step('route', route, k) for k in routes.values()}},
+            should_predict, select)
+    return Workflow(id='preview-' + req['request_id'], name='event-library-preview', telemetry=False,
         steps=[step('read', read), Parallel(step('event_judge', classify, 'classify'), step('graph_path', graph), name='prepare'),
                Condition(name='relevance', evaluator=should_predict, steps=[step('initial_judge', trend)]),
                step('release', release), Router(name='release_route', selector=select,
                    choices=[step('route', route, name) for name in ('approved', 'needs_human', 'rejected')])])
+
+
+LABELS = {'read': '读取建档事件', 'event_judge': '事件判别', 'graph_path': '图谱定位与传导',
+          'initial_judge': '走势初判', 'release': '检查放行规则', 'route': '模拟去向'}
+
+
+async def run_preview(snap, client, invoke=sample_reply):
+    trace, values, labels, req, stages = {}, {}, LABELS, snap['request'], snap['stages']
+    workflow = build_parallel(snap, client, trace, values, invoke=invoke)
     run = await workflow.arun(req['event_id'], stream=False)
     outcome = values.get('route', '待确认')
     steps = []

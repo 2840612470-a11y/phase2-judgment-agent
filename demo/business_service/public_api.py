@@ -85,6 +85,30 @@ def routes(connect, token):
         return dict(tenant_id='demo', category_id='corn', event_id=eid, business_version='v1',
                     snapshot_id='demo-2:' + eid, modules=modules)
 
+    @router.post('/event-library/query/{kind}')
+    def query_evidence(kind: str, body: dict):
+        if body.get('event_id') != 'SAMPLE-CORN' or body.get('version') != 'v1':
+            raise HTTPException(404)
+        sample = event_detail('SAMPLE-CORN', 'v1')
+        sample['candidates'] = [dict(id='H-CORN-01', category='供给', variety='玉米', date='2026-10-01',
+            title='模拟港口暂停玉米卸货', analysis='短期采购受阻', impact='模拟局部供应收紧',
+            content_type='突发事件型', topic='玉米卸货暂停')]
+        sample['trend_history'] = sample['candidates']
+        prices = {'H-CORN-01': 1.8}
+        if kind == 'history' and body.get('category') in ('供给','需求','库存','成本利润','价差结构','成交指标','上下游关系','事件驱动'):
+            rows = [x for x in sample['candidates'] if x['category'] == body['category']]
+        elif kind == 'graph':
+            rows = sample['graph_paths']
+        elif kind == 'market' and isinstance(body.get('ids'), list):
+            rows = [{'id': x['id'], 'price_chg_7d_aft': prices.get(x['id'])}
+                    for x in sample['candidates'] if x['id'] in body['ids']]
+        elif kind == 'trend' and body.get('topic') and body.get('category'):
+            rows = [x for x in sample['trend_history'] if x['topic'] == body['topic'] and x['category'] == body['category']][:3]
+        else:
+            raise HTTPException(422)
+        return dict(tenant_id='demo', event_id='SAMPLE-CORN', version='v1', kind=kind, rows=rows,
+                    source='合成业务样例')
+
     @router.get('/events/{event_id}/versions/{version}')
     def event_detail(event_id: str, version: str):
         if version != SCOPE[2] or event_id not in (SCOPE[1], 'SAMPLE-CORN'):

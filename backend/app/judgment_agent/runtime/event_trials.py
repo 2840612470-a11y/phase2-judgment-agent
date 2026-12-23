@@ -54,13 +54,13 @@ def read_event(client, eid, version):
     return event
 
 
-def freeze_parallel(body, client):
+def freeze_parallel(body, client, *, bindings=None):
     from judgment_agent.tools.module_rules import resolve_rules, STAGES
     if body.resume_request_id:
         raise ValueError('并行预演不接受旧版续跑')
     request = body.model_dump(mode='json', exclude_none=True)
     rules = resolve_rules(client.batch_rules, request, tenant='demo', category='corn',
-        keys=[('event_library', s) for s in STAGES['event_library']],
+        keys=bindings if bindings is not None else [('event_library', s) for s in STAGES['event_library']],
         ceilings={'max_model_calls': 5, 'max_tool_calls': 10, 'max_retries': 2})
     stages = {}
     for (_, name), rule in rules.items():
@@ -71,7 +71,7 @@ def freeze_parallel(body, client):
         else:
             stages[name]['model_ref'] = raw['model_ref']
     snap = dict(request=request, snapshot_id=rules['event_library', 'release'].snapshot_id,
-                tenant_id='demo', category_id='corn', stages=stages, source='模拟 Java · 仅预演')
+                tenant_id='demo', category_id='corn', stages=stages, source='模拟 Java · 合成联调' if bindings else '模拟 Java · 仅预演')
     return {**snap, 'digest': snapshot_digest(snap)}
 
 

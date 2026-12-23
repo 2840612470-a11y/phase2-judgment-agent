@@ -43,15 +43,15 @@ def connect(write=False):
                            options='-c statement_timeout=8000 -c default_transaction_read_only=' + ('off' if write else 'on'))
 
 
-def preview_app():
-    """仅本机合成事件预演，不挂载 PG、付费入口、Worker 或业务写路由。"""
+def preview_app(routes, *, console=False):
+    """业务路由由外部注入，仅综合联调入口挂载持久化 Worker。"""
     import secrets
     from contextlib import asynccontextmanager
-    from demo.business_service.public_api import routes
     from judgment_agent.runtime.event_trials import preview_router
     from judgment_agent.tools.business_http import BusinessHttpClient
     token = secrets.token_urlsafe(32)
-    client = BusinessHttpClient('http://127.0.0.1:18795', token, pilot=True)
+    port = 18796 if console else 18795
+    client = BusinessHttpClient(f'http://127.0.0.1:{port}', token, pilot=True)
 
     @asynccontextmanager
     async def lifespan(application):
@@ -67,18 +67,27 @@ def preview_app():
         if route.path in ('/demo/internal/module-rules/batch-resolve', '/demo/events/{event_id}/versions/{version}'):
             application.router.routes.append(route)
     application.include_router(preview_router(client))
+    if console:
+        from judgment_agent.runtime.business_console import console_routes
+        from judgment_agent.runtime.event_queue import live_routes
+        for route in routes(None, token).routes:
+            if route.path == '/demo/event-library/query/{kind}':
+                application.router.routes.append(route)
+        application.include_router(console_routes(client))
+        live, lifecycle = live_routes(client, connect, db_url())
+        application.include_router(live)
+        application.router.lifespan_context = lifecycle
 
     @application.get('/')
     def preview_home():
         html = page().body.decode('utf-8')
-        return HTMLResponse(html.replace('data-api="/api"', 'data-api="/api" data-preview="yes"', 1))
+        flags = 'data-preview="yes"' + (' data-console="yes"' if console else '')
+        return HTMLResponse(html.replace('data-api="/api"', 'data-api="/api" ' + flags, 1))
     return application
 
 
-def trial_app():
+def trial_app(business_routes):
     import secrets
-
-    from demo.business_service.public_api import routes as business_routes
 
     from judgment_agent.runtime.trial_runtime import routes
 
