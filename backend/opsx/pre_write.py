@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -76,11 +77,58 @@ def check_path(rel, branch):
 
 GIT_MUTATING = re.compile(
     r'\bgit\b[^;&|\n]*\b(?:add|commit|push|checkout|switch|reset|rebase|merge|cherry-pick|revert|restore|stash|clean|apply|mv|rm|update-ref)\b')
+GATE_SCRIPTS = frozenset({'approval.py', 'auto_check.py', 'check_mr.py', 'commit_gate.py', 'gate.py', 'pre_write.py'})
+GATE_MODULES = frozenset(name for stem in (s[:-3] for s in GATE_SCRIPTS)
+                         for name in (stem, 'opsx.' + stem, 'backend.opsx.' + stem))
+PYTHON = re.compile(r'(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?')
+SEPARATORS = frozenset({';', '&&', '||', '|', '&'})
+
+
+def _simple_commands(cmd):
+    lexer = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    commands, current = [], []
+    for token in lexer:
+        if token in SEPARATORS:
+            if current:
+                commands.append(current)
+            current = []
+        else:
+            current.append(token)
+    if current:
+        commands.append(current)
+    return commands
+
+
+def _runs_gate(words):
+    while words and re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*=.*', words[0]):
+        words = words[1:]
+    if not words:
+        return False
+    if PYTHON.fullmatch(Path(words[0]).name.lower()):
+        rest = words[1:]
+        while rest and rest[0].startswith('-'):
+            if rest[0] == '-c':
+                return False
+            if rest[0] == '-m':
+                return len(rest) > 1 and rest[1] in GATE_MODULES
+            rest = rest[1:]
+        script = next((w for w in rest if w.endswith('.py')), None)
+        return script is not None and Path(script).name in GATE_SCRIPTS
+    return words[0].endswith('.py') and Path(words[0]).name in GATE_SCRIPTS
+
+
+def invokes_gate_script(cmd):
+    """仅当命令实际执行门禁入口脚本时命中；读取或运行门禁测试不命中。"""
+    try:
+        return any(_runs_gate(words) for words in _simple_commands(cmd))
+    except ValueError:
+        return True
 
 
 def bash_needs_review(cmd, cwd):
-    """仅涉及门禁目录或改写 Git 状态的命令要求本人确认。"""
-    return 'opsx' in cmd or cwd.is_relative_to(gate.HERE) or bool(GIT_MUTATING.search(cmd))
+    """仅执行门禁入口脚本、位于门禁目录或改写 Git 状态时要求本人确认。"""
+    return cwd.is_relative_to(gate.HERE) or invokes_gate_script(cmd) or bool(GIT_MUTATING.search(cmd))
 
 
 def check(event):
