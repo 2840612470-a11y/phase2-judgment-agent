@@ -19,7 +19,24 @@ def fetch():
 
 
 def resolve(fetch, keys=(KEY, KEY)):
-    return resolve_rules(fetch, REQUEST, tenant='demo', category='corn', keys=keys)
+    from demo.business_service.preview_scope import PREVIEW_SCOPE
+    return resolve_rules(fetch, REQUEST, tenant='demo', category='corn', keys=keys, authorized=PREVIEW_SCOPE)
+
+
+def test_external_scope_and_budget(fetch):
+    key = ('other_module', 'renamed')
+    group = fetch.return_value['modules'][0]
+    group.update(module=key[0], execution_policy={'max_retries': 0})
+    group['stages'] = [dict(stage=key[1], agent_ref={'id':'opaque','version':4})]
+    args = dict(tenant='demo', category='corn', keys=[key])
+    with pytest.raises(ValueError):
+        resolve_rules(fetch, REQUEST, **args, authorized={})
+    fetch.assert_not_called()
+    rules = resolve_rules(fetch, REQUEST, **args, authorized={key:'module_rule'})
+    assert rules[key].policy.max_retries == 0
+    group['stages'][0]['resources'] = []
+    with pytest.raises(ValueError):
+        resolve_rules(fetch, REQUEST, **args, authorized={key:'module_rule'})
 
 
 def test_one_batch_and_policy_origin(fetch):
@@ -62,7 +79,7 @@ def test_full_chain_is_one_request(fetch):
     for module, stage in keys[1:]:
         fetch.return_value['modules'].append(dict(module=module, version='r2',
             execution_policy={'max_model_calls': 5, 'max_retries': 0},
-            stages=[dict(stage=stage, model_ref='m')]))
+            stages=[dict(stage=stage, model_ref='m', execution_policy={'max_model_calls': 1})]))
     rules = resolve(fetch, keys)
     assert fetch.call_count == 1 and len(fetch.call_args.args[0]['scopes']) == 3
     for key in keys[1:]:

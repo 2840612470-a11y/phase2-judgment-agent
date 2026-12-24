@@ -29,8 +29,12 @@ CREATE TABLE public.model (
  CHECK(NOT show_alias OR alias IS NOT NULL), CHECK((connection_status='UNTESTED')=(last_test_at IS NULL))
 );
 CREATE TABLE public.agent (
- tenant_id text, id text, name text NOT NULL, category_id text NOT NULL,
- analyst_type text NOT NULL CHECK(analyst_type IN ('市场','政策','数据','技术')),
+ tenant_id text, id text, name text NOT NULL, category_id text,
+ analyst_type text, agent_type text NOT NULL,
+ CONSTRAINT agent_identity_check CHECK (
+  (agent_type='GENERAL' AND analyst_type IS NULL AND (category_id IS NULL OR btrim(category_id)<>'')) OR
+  (agent_type='ANALYST' AND category_id IS NOT NULL AND btrim(category_id)<>'' AND analyst_type IS NOT NULL AND analyst_type IN ('市场','政策','数据','技术'))
+ ),
  enabled boolean NOT NULL DEFAULT false, remark text, PRIMARY KEY(tenant_id,id),
  UNIQUE(tenant_id,category_id,analyst_type)
 );

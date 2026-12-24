@@ -55,7 +55,7 @@ def preview(c):
     people = c.execute("""SELECT a.id,a.name,a.enabled,v.version,v.status,v.model_ref
         FROM public.agent a LEFT JOIN LATERAL (SELECT version,status,model_ref FROM public.agent_version
         WHERE tenant_id=a.tenant_id AND agent_id=a.id ORDER BY (status='PUBLISHED') DESC,version DESC LIMIT 1) v ON true
-        WHERE a.tenant_id='demo' AND a.category_id='玉米' ORDER BY a.id""").fetchall()
+        WHERE a.tenant_id='demo' AND a.agent_type='ANALYST' AND a.category_id='玉米' ORDER BY a.id""").fetchall()
     model = c.execute("""SELECT m.enabled,m.connection_status FROM public.model m
       JOIN public.model_credential k ON k.tenant_id=m.tenant_id AND k.id=m.credential_id
       WHERE m.tenant_id='demo' AND m.id='qwen3.6-plus' AND k.scope='SYSTEM'""").fetchone()

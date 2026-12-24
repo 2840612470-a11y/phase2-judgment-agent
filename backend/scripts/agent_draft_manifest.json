@@ -1,0 +1,57 @@
+{
+  "agents": [
+    {"id":"event_judge","name":"事件判别 Agent","resources":[{"id":"prompt.event_library.08","version":1},{"id":"prompt.event_library.04","version":1},{"id":"prompt.event_library.05","version":1},{"id":"prompt.event_library.06","version":1},{"id":"prompt.event_library.07","version":1}]},
+    {"id":"graph_path","name":"图谱传导 Agent","resources":[]},
+    {"id":"initial_judge","name":"走势初判 Agent","resources":[{"id":"prompt.event_library.trend","version":1}]},
+    {"id":"split_topics","name":"拆题 Agent","resources":[]}
+  ],
+  "drafts": {
+    "event-library": {
+      "base":2,
+      "nodes": {
+        "read":["function","event_library","read",["request"],"event"],
+        "prepare":[],
+        "classify":["module_rule","event_library","event_judge",["event"],"classification"],
+        "graph_path":["module_rule","event_library","graph_path",["event"],"impact_path"],
+        "relevance":["function","event_library","relevant",["classification"],"relevant"],
+        "initial_judge":["module_rule","event_library","initial_judge",["event","classification","impact_path"],"trend"],
+        "release":["function","event_library","release",["classification","impact_path","trend?"],"decision"],
+        "release_route":["function","event_library","release_route",["decision"],"route"],
+        "approved":["function","event_library","approve",["decision"],"outcome"],
+        "needs_human":["function","event_library","needs_human",["decision"],"outcome"],
+        "rejected":["function","event_library","stop",["decision"],"outcome"]
+      }
+    },
+    "corn-judgment": {
+      "base":4,
+      "stop":["reject"],
+      "nodes": {
+        "prepare":[],
+        "classify":["module_rule","event_library","event_judge",["request"],"classification"],
+        "graph_path":["module_rule","event_library","graph_path",["request"],"impact_path"],
+        "relevance":["function","event_library","relevant",["classification"],"relevant"],
+        "end_unrelated":["function","event_library","stop",["classification"],"termination"],
+        "initial_judge":["module_rule","event_library","initial_judge",["request","classification","impact_path"],"trend"],
+        "release_route":["function","event_library","release",["classification","impact_path","trend"],"decision"],
+        "approve":["function","event_library","approve",["trend","decision"],"approval"],
+        "human_confirm":["function","event_library","human_confirm",["trend","decision"],"approval"],
+        "reject":["function","event_library","stop",["trend","decision"],"termination"],
+        "ensure_task":["function","judgment_task","ensure_task",["approval","decision","request"],"task"],
+        "read_baseline":["function","judgment_task","baseline",["task"],"snapshot"],
+        "split_topics":["module_rule","judgment_task","split_topics",["request","snapshot"],"topics"],
+        "candidates":["function","judgment_task","candidates",["topics","snapshot"],"candidates"],
+        "report":["analyst","judgment_task","report",["candidates","topics","request","snapshot"],"reports"],
+        "plan_assignment":["function","judgment_task","assignment",["reports","topics"],"analyst_plan"],
+        "analyst_units":["analyst","judgment_task","analysis",["analyst_plan","snapshot"],"analyst_results"],
+        "join_units":["function","judgment_task","join_units",["analyst_results"],"coverage"],
+        "assemble_forms":["function","judgment_task","assemble_forms",["coverage","task"],"form"],
+        "cross_review":["module_rule","cross_judgment","cross_review",["form"],"card"],
+        "check_card":["module_rule","cross_judgment","check_card",["card","form"],"check_result"],
+        "revision_gate":["function","cross_judgment","needs_revision",["check_result"],"revise"],
+        "revise_card":["module_rule","cross_judgment","revise_card",["card","check_result"],"revision"],
+        "validate_card":["function","cross_judgment","validate_card",["card","check_result","revision?"],"final_card"],
+        "finalize_handoff":["function","cross_judgment","finalize_handoff",["final_card"],"handoff_status"]
+      }
+    }
+  }
+}

@@ -14,8 +14,8 @@ INSERT INTO public.agno_runs SELECT * FROM phase2_native.agno_runs;
 INSERT INTO public.agno_jobs SELECT * FROM phase2_native.pilot_jobs;
 INSERT INTO public.agno_schema_versions(table_name,version,created_at,updated_at)
  SELECT CASE WHEN table_name='pilot_jobs' THEN 'agno_jobs' ELSE table_name END,version,created_at,updated_at FROM phase2_native.agno_schema_versions;
-INSERT INTO public.agent(tenant_id,id,name,category_id,analyst_type,remark)
- SELECT 'demo',id,kind||'分析师','玉米',kind,'联调草稿，未绑定已验证模型' FROM (VALUES
+INSERT INTO public.agent(tenant_id,id,name,category_id,analyst_type,agent_type,remark)
+ SELECT 'demo',id,kind||'分析师','玉米',kind,'ANALYST','联调草稿，未绑定已验证模型' FROM (VALUES
  ('market_analyst','市场'),('policy_analyst','政策'),('data_analyst','数据'),('technical_analyst','技术')) a(id,kind);
 INSERT INTO public.agent_version(tenant_id,agent_id,version,persona,work_method,remark)
  SELECT a.tenant_id,a.id,coalesce(v.version,1),coalesce(v.instructions,CASE WHEN a.analyst_type='政策' THEN '分析政策适用范围、生效时间与玉米供需传导。' ELSE '分析玉米生产技术、单产及替代路径的影响。' END),

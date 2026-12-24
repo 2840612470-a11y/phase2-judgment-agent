@@ -2,13 +2,12 @@
 import asyncio
 import json
 from copy import deepcopy
-from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
 from agno.workflow import Workflow, Parallel, Step, StepOutput
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from judgment_agent.core.config import AppConfig
 from judgment_agent.core.seed_data import SEED_MODELS, SEED_AGENTS, build_flow_v1_graph
@@ -91,7 +90,9 @@ async def run(rows, fault=False, notify=None):
                 if role:
                     raw = specs[role]
                     model = models[raw['model_code'], raw['model_version']]
-                    spec = dict(raw, model=model, capabilities=[])
+                    from judgment_agent.skills.resolver import package_digest
+                    spec = dict(raw, model=model, capabilities=[],
+                                skill_digests={key: package_digest(key) for key in raw['skills']})
                     answer = offline_output(role, scenario='default', inputs=data)
                     agent = build_agent(spec, tenant_id='demo', user_id='local', run_id=rid,
                                         config=config, grants=frozenset(), role=role,
@@ -171,11 +172,6 @@ async def run(rows, fault=False, notify=None):
 
 app = FastAPI(docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
-
-
-@app.get('/')
-def home():
-    return FileResponse(Path(__file__).with_name('local_trace.html'))
 
 
 @app.post('/trace')

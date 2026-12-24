@@ -30,7 +30,7 @@ def freeze_agents(session, key, *, preview=False, prefix=None):
         orchestration,
         orchestration_node,
     )
-    from judgment_agent.skills.resolver import resolve_skill
+    from judgment_agent.skills.resolver import package_digest
 
     if set(key) != {'tenant_id', 'flow_code', 'version'} or (prefix is not None and not preview):
         raise FlowGraphError('流程身份或预览模式无效')
@@ -104,7 +104,7 @@ def freeze_agents(session, key, *, preview=False, prefix=None):
             caps.append({'code': code, 'kind': resource(capability, code=code)['kind'],
                          'version': cap['version'], 'config': cap['config']})
         spec = {'version': agent['version'], 'instructions': agent['instructions'], 'skills': agent['skills'],
-                'skill_digests': {s: snapshot_digest((resolve_skill(s) / 'SKILL.md').read_text(encoding='utf8'))
+                'skill_digests': {s: package_digest(s)
                                   for s in agent['skills']}, 'capabilities': caps,
                 'schema': contract.get('output_schema'),
                 'model': {k: selected[k] for k in ('code', 'version', 'model_id', 'authorized', 'provider',
@@ -117,7 +117,7 @@ def freeze_agents(session, key, *, preview=False, prefix=None):
 def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow_offline_test=False,
                     rule_context=None, dispatch=None, approval=None, receipt_lookup=None, analysis_limit=None, **context):
     from judgment_agent.agents.factory import build_agent
-    from judgment_agent.skills.resolver import resolve_skill
+    from judgment_agent.skills.resolver import package_digest
     from judgment_agent.validators.contracts import CONTRACTS
 
     if frozen['key'] != key or snapshot_digest(frozen) != digest:
@@ -135,7 +135,8 @@ def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow
 
     def create(role):
         spec = frozen['agents'][role]
-        agent = build_agent(spec, tenant_id=key['tenant_id'], role=role, **context)
+        agent = build_agent(spec, tenant_id=key['tenant_id'], role=role,
+                            allowed_skills=frozenset(allowed_skills), **context)
         agent.id = role
         if spec['schema']:
             agent.output_schema = CONTRACTS[spec['schema']]
@@ -145,7 +146,7 @@ def assemble_agents(frozen, digest, key, *, allowed_skills, allowed_tools, allow
         if set(spec['skills']) - set(allowed_skills) or {c['code'] for c in spec['capabilities']} - set(allowed_tools):
             raise PermissionError('未授权资源')
         for skill, expected in spec['skill_digests'].items():
-            if snapshot_digest((resolve_skill(skill) / 'SKILL.md').read_text(encoding='utf8')) != expected:
+            if package_digest(skill) != expected:
                 raise FlowGraphError('Skill 内容已变化')
         if spec['model']['provider'] == 'offline' and not allow_offline_test:
             raise FlowGraphError('真实联调禁止离线模型')

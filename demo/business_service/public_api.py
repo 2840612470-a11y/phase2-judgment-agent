@@ -49,7 +49,7 @@ def routes(connect, token):
 
     @router.post('/internal/module-rules/batch-resolve')
     def batch_rules(body: dict):
-        from judgment_agent.tools.module_rules import STAGES, FUNCTIONS
+        from demo.business_service.preview_scope import STAGES, FUNCTIONS, SINGLE
         from uuid import UUID
         try:
             UUID(str(body.get('request_id')))
@@ -62,6 +62,12 @@ def routes(connect, token):
         flow, scopes = body.get('flow_code'), body.get('scopes')
         if not isinstance(flow, str) or not isinstance(scopes, list) or not scopes:
             raise HTTPException(422)
+        if eid == SCOPE[1]:
+            from demo.business_service.local_contract import local_rules, batch
+            config = local_rules()
+            if flow != config['flow_code']:
+                raise HTTPException(409, '未配置该流程的建档事件规则，禁止使用预演规则')
+            return batch(config, body, SCOPE)
         rules, modules, seen = event_rules(), [], set()
         for scope in scopes:
             if not isinstance(scope, dict):
@@ -75,6 +81,10 @@ def routes(connect, token):
             rows = []
             for name in names:
                 row = {'stage': name}
+                if name in SINGLE:
+                    row['execution_policy'] = {'max_model_calls': 1, 'max_tool_calls': 0}
+                elif name == 'baseline':
+                    row['execution_policy'] = {'max_retries': 0}
                 if name == 'release':
                     row.update(matrix=rules['matrix'], redline=80 if eid == 'SAMPLE-CORN' else None)
                 elif name not in FUNCTIONS | {'report', 'analysis'}:
@@ -87,6 +97,9 @@ def routes(connect, token):
 
     @router.post('/event-library/query/{kind}')
     def query_evidence(kind: str, body: dict):
+        if body.get('event_id') == SCOPE[1] and connect is not None:
+            from demo.business_service.local_contract import evidence_status
+            return evidence_status(connect, SCOPE, kind, body)
         if body.get('event_id') != 'SAMPLE-CORN' or body.get('version') != 'v1':
             raise HTTPException(404)
         sample = event_detail('SAMPLE-CORN', 'v1')

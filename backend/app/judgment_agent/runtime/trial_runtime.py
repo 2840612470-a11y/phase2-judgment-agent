@@ -69,7 +69,7 @@ def freeze(connect, full=False, *, current=None):
           AND v.version=1 AND v.status IN ('DRAFT','PUBLISHED')""").fetchone()
         people = c.execute("""SELECT a.id,a.name,v.version,v.persona,v.work_method,v.model_ref,v.resources
           FROM public.agent a JOIN public.agent_version v ON a.tenant_id=v.tenant_id AND a.id=v.agent_id
-          WHERE a.tenant_id='demo' AND a.category_id='玉米' AND a.enabled AND v.status='DRAFT'
+          WHERE a.tenant_id='demo' AND a.agent_type='ANALYST' AND a.category_id='玉米' AND a.enabled AND v.status='DRAFT'
           AND v.model_ref=%s ORDER BY a.id""", (MODEL,)).fetchall()
     from judgment_agent.workflows.judgment_workflow import FORMATS
     expected = STAGES.union(FORMATS) if full else STAGES

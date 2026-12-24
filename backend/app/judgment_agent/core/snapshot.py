@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from judgment_agent.core.flow_graph import FlowGraphError, validate_flow_graph
 from judgment_agent.core.seed_data import CONDITION_NAMES, RULE_NAMES
+from judgment_agent.skills.resolver import package_digest
 from judgment_agent.core.tables import (
     agent_version,
     capability,
@@ -81,6 +82,7 @@ def _resolve_agents(session: Session, tenant_id: str) -> dict:
             "model": {k: m[k] for k in ("code", "version", "provider", "model_id",
                                         "credential_ref", "base_url_env", "params", "authorized")},
             "skills": list(row["skills"]), "capabilities": caps_resolved,
+            "skill_digests": {key: package_digest(key) for key in row["skills"]},
         }
     return agents
 

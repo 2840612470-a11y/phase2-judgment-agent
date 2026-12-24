@@ -55,12 +55,15 @@ def read_event(client, eid, version):
 
 
 def freeze_parallel(body, client, *, bindings=None):
-    from judgment_agent.tools.module_rules import resolve_rules, STAGES
+    from judgment_agent.tools.module_rules import resolve_rules
+    scope = getattr(client, 'preview_scope', None)
+    if not scope:
+        raise ValueError('预演未注入独立授权范围')
     if body.resume_request_id:
         raise ValueError('并行预演不接受旧版续跑')
     request = body.model_dump(mode='json', exclude_none=True)
     rules = resolve_rules(client.batch_rules, request, tenant='demo', category='corn',
-        keys=bindings if bindings is not None else [('event_library', s) for s in STAGES['event_library']],
+        authorized=scope, keys=bindings if bindings is not None else scope,
         ceilings={'max_model_calls': 5, 'max_tool_calls': 10, 'max_retries': 2})
     stages = {}
     for (_, name), rule in rules.items():

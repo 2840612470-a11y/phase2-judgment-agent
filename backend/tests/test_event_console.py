@@ -52,11 +52,14 @@ def test_restart_budget():
 
 
 def test_real_adapter():
-    from judgment_agent.runtime.event_live import prompt_for, verify_plan, layout
-    nodes = layout()
-    verify_plan(nodes)
+    from judgment_agent.runtime.event_live import checked_contracts
+    from judgment_agent.workflows.event_parallel import preview_contracts
+    from judgment_agent.runtime.event_queue import Submission
+    nodes = [dict(node_code=k, contract={}) for k in preview_contracts()]
+    assert checked_contracts(nodes, 2) is None
     with pytest.raises(ValueError):
-        verify_plan(nodes[:-1])
-    prompt = prompt_for('judge', {'事件':{}}, {k:'内容'+k for k in ['08','04','05']})
-    assert all('内容'+k in prompt for k in ['08','04','05']) and '方向依据' in prompt
-    assert '涉及主体' in prompt and '相关维度' in prompt and '读数' in prompt
+        checked_contracts(nodes[:-1], 2)
+    with pytest.raises(ValueError):
+        checked_contracts(nodes, 3)
+    with pytest.raises(ValueError):
+        Submission(request_id=uuid4(), version=2)

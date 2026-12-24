@@ -1,0 +1,13 @@
+{
+  "read": {"inputs":["request"],"output":"event"},
+  "prepare": {"inputs":[]},
+  "classify": {"inputs":["event"],"output":"classification"},
+  "graph_path": {"inputs":["event"],"output":"impact_path"},
+  "relevance": {"inputs":["classification?","impact_path?"]},
+  "initial_judge": {"inputs":["event","classification","impact_path"],"output":"trend"},
+  "release": {"inputs":["classification?","impact_path?","trend?"],"output":"decision"},
+  "release_route": {"inputs":["decision"]},
+  "approved": {"inputs":["decision"],"output":"result_approved"},
+  "needs_human": {"inputs":["decision"],"output":"result_needs_human"},
+  "rejected": {"inputs":["decision"],"output":"result_rejected"}
+}

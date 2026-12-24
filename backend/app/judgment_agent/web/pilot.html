@@ -205,7 +205,9 @@ function businessUI(){
  try{const rows=await api('/api/event-live/runs');if(t!==seq)return;add(history,'h3','最近运行');for(const r of rows){const b=add(history,'button',(labels[r.status]||r.status)+' · '+r.id.slice(-12),'node');b.onclick=()=>show(r.id)}if(rows.length&&!key.value)await show(rows[0].id)}catch(e){$('error').textContent=e.message}};
  if(location.hash==='#live')live.click();else if(location.hash!=='#events')business.click();
 }
-const initial=new URLSearchParams(location.search).get('trial')||location.hash.slice(1);if(document.documentElement.dataset.preview){
+const initial=new URLSearchParams(location.search).get('trial')||location.hash.slice(1);if(document.documentElement.dataset.console){
+ // CONSOLE_ENTRY
+}else if(document.documentElement.dataset.preview){
  for(const k of ['config','runs','catalog'])$(k).hidden=true;
  $('events').click();
  if(document.documentElement.dataset.console)businessUI();

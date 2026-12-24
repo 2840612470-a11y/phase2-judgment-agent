@@ -4,13 +4,24 @@ from dataclasses import dataclass
 
 from judgment_agent.core.execution_policy import ExecutionPolicy
 
-STAGES = {
-    'event_library': {'event_judge', 'graph_path', 'initial_judge', 'release'},
-    'judgment_task': {'baseline', 'split_topics', 'report', 'assignment', 'analysis', 'handoff'},
-    'cross_judgment': {'cross_review', 'check_card', 'revise_card', 'finalize_handoff'},
-}
-SINGLE = {'initial_judge', 'split_topics', 'report', 'cross_review', 'check_card', 'revise_card'}
-FUNCTIONS = {'release', 'baseline', 'assignment', 'handoff', 'finalize_handoff'}
+
+def authorized_bindings(nodes, grants):
+    """Intersect node declarations with deployment grants before requesting rules."""
+    result = {}
+    for node in nodes:
+        if node['node_type'] in ('Steps', 'Parallel'):
+            continue
+        binding = node['config'].get('binding')
+        if not isinstance(binding, dict):
+            raise ValueError('缺少节点绑定')
+        source = _text(binding, 'source')
+        if source == 'function' and 'module' not in binding:
+            continue
+        key = (_text(binding, 'module'), _text(binding, 'stage'))
+        if grants.get(key) != source or source not in {'module_rule','analyst','function'}:
+            raise ValueError('节点绑定未授权')
+        result[key] = source
+    return result
 
 
 @dataclass(frozen=True)
@@ -38,11 +49,11 @@ def _unique(rows, key, expected):
     return by_key
 
 
-def resolve_rules(fetch, request, *, tenant, category, keys, ceilings=None):
+def resolve_rules(fetch, request, *, tenant, category, keys, authorized, ceilings=None):
     """keys comes from the selected tree, not from client-supplied module names."""
     groups = {}
     for module, stage in keys:
-        if stage not in STAGES.get(module, set()):
+        if authorized.get((module, stage)) not in ('module_rule', 'analyst', 'function'):
             raise ValueError('未授权模块或阶段')
         groups.setdefault(module, set()).add(stage)
     if not groups or not tenant or not category:
@@ -63,22 +74,22 @@ def resolve_rules(fetch, request, *, tenant, category, keys, ceilings=None):
         for stage, row in _unique(group.get('stages'), 'stage', groups[module]).items():
             if row.get('snapshot_id', snapshot) != snapshot or row.get('version', version) != version:
                 raise ValueError('阶段快照或版本不一致')
-            if stage in {'report', 'analysis'}:
-                if 'model_ref' in row:
-                    raise ValueError('模块不得覆盖分析师模型')
-            elif stage not in FUNCTIONS:
-                _text(row, 'model_ref')
-            fixed = {'max_retries': 2} if module == 'event_library' else {}
-            if stage in SINGLE:
-                fixed['max_model_calls'] = 1
-                fixed['max_tool_calls'] = 0
-            if stage == 'baseline':
-                fixed['max_retries'] = 0
-            if module == 'event_library' and isinstance(group.get('execution_policy'), dict):
-                if group['execution_policy'].get('max_retries', 2) != 2:
-                    raise ValueError('事件库重试约束冲突')
+            source = authorized[module, stage]
+            if 'source' in row and row['source'] != source:
+                raise ValueError('规则来源与授权绑定不一致')
+            if source == 'analyst' and 'model_ref' in row:
+                raise ValueError('模块不得覆盖分析师模型')
+            if source == 'module_rule':
+                if 'agent_ref' in row:
+                    ref = row['agent_ref']
+                    if ('resources' in row or not isinstance(ref, dict) or set(ref) != {'id','version'}
+                            or type(ref['version']) is not int or ref['version'] < 1):
+                        raise ValueError('Agent 引用冲突或版本无效')
+                    _text(ref, 'id')
+                else:
+                    _text(row, 'model_ref')
             policy, origins = ExecutionPolicy.resolve(group.get('execution_policy', {}),
-                row.get('execution_policy', {}), fixed=fixed, ceilings={} if ceilings is None else ceilings)
+                row.get('execution_policy', {}), fixed={}, ceilings={} if ceilings is None else ceilings)
             result[module, stage] = FrozenRule(snapshot, version,
                 json.dumps(row, ensure_ascii=False, sort_keys=True, allow_nan=False), policy, origins)
     return result

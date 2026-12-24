@@ -1,11 +1,10 @@
 from typing import Any
 
 from agno.agent import Agent
-from agno.skills import LocalSkills, Skills
 
 from judgment_agent.core.config import AppConfig
 from judgment_agent.models.registry import build_model
-from judgment_agent.skills.resolver import resolve_skill
+from judgment_agent.skills.resolver import SkillError, mount_skills
 from judgment_agent.tools.registry import TOOL_BUILDERS, ToolBuildContext, ToolConfigError
 
 
@@ -36,12 +35,16 @@ def build_capability_tools(capabilities: list[dict], ctx: ToolBuildContext) -> l
 def build_agent(
     spec: dict, *, tenant_id: str, user_id: str, run_id: str, config: AppConfig,
     grants: frozenset[str], role: str, outputs: dict[str, str] | None = None,
-    extra: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None, allowed_skills: frozenset[str] | None = None,
 ) -> Agent:
-    skills = [
-        LocalSkills(str(resolve_skill(key, allowed=set(spec.get("skills", [])))))
-        for key in spec.get("skills", [])
-    ]
+    keys = spec.get('skills', [])
+    pins = spec.get('skill_digests', {})
+    if len(keys) != len(pins) or set(keys) != set(pins):
+        raise SkillError('Skill 清单与冻结摘要不符')
+    # Legacy offline fixtures have no live grant provider. Never self-grant online.
+    if allowed_skills is None and spec['model']['provider'] == 'offline':
+        allowed_skills = frozenset(keys)
+    skills = mount_skills(pins, allowed=allowed_skills)
     tool_ctx = ToolBuildContext(
         tenant_id=tenant_id, user_id=user_id, run_id=run_id, config=config,
         grants=grants, extra={"agent_role": role, **(extra or {})},
@@ -52,7 +55,7 @@ def build_agent(
         name=role,
         model=model,
         instructions=spec["instructions"],
-        skills=Skills(loaders=skills) if skills else None,
+        skills=skills,
         tools=tools or None,
         telemetry=False,
     )

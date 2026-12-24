@@ -39,3 +39,27 @@ def test_missing_skill_rejected(tmp_path):
     (root / "empty").mkdir(parents=True)
     with pytest.raises(SkillError):
         resolve_skill("empty", root=root, allowed={"empty"})
+
+
+def test_read_only_mount(tmp_path):
+    import json
+    from judgment_agent.skills.resolver import package_digest, mount_skills
+    folder = tmp_path / 'alpha'
+    (folder / 'references').mkdir(parents=True)
+    (folder / 'SKILL.md').write_text('---\nname: alpha\ndescription: Read material\n---\nRead it.', encoding='utf8')
+    ref = folder / 'references' / 'guide.md'
+    ref.write_text('approved', encoding='utf8')
+    pins = {'alpha': package_digest('alpha', root=tmp_path)}
+    skills = mount_skills(pins, allowed={'alpha'}, root=tmp_path)
+    tools = {tool.name: tool.entrypoint for tool in skills.get_tools()}
+    assert set(tools) == {'get_skill_instructions', 'get_skill_reference'}
+    ref.write_text('changed', encoding='utf8')
+    assert json.loads(tools['get_skill_reference']('alpha', 'guide.md'))['content'] == 'approved'
+    assert 'error' in json.loads(tools['get_skill_reference']('alpha', '../SKILL.md'))
+    with pytest.raises(SkillError):
+        mount_skills(pins, allowed={'alpha'}, root=tmp_path)
+    with pytest.raises(SkillError):
+        mount_skills(pins, allowed=set(), root=tmp_path)
+    (folder / 'scripts').mkdir()
+    with pytest.raises(SkillError):
+        package_digest('alpha', root=tmp_path)

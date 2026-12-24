@@ -43,7 +43,7 @@ def connect(write=False):
                            options='-c statement_timeout=8000 -c default_transaction_read_only=' + ('off' if write else 'on'))
 
 
-def preview_app(routes, *, console=False):
+def preview_app(routes, *, console=False, preview_scope=None, services=None):
     """业务路由由外部注入，仅综合联调入口挂载持久化 Worker。"""
     import secrets
     from contextlib import asynccontextmanager
@@ -52,6 +52,7 @@ def preview_app(routes, *, console=False):
     token = secrets.token_urlsafe(32)
     port = 18796 if console else 18795
     client = BusinessHttpClient(f'http://127.0.0.1:{port}', token, pilot=True)
+    client.preview_scope = preview_scope
 
     @asynccontextmanager
     async def lifespan(application):
@@ -63,25 +64,36 @@ def preview_app(routes, *, console=False):
     application = FastAPI(openapi_url=None, lifespan=lifespan)
     application.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1'])
     application.middleware('http')(local)
-    for route in routes(None, token).routes:
+    application.state.business_client = client
+    for route in routes(connect if console else None, token).routes:
         if route.path in ('/demo/internal/module-rules/batch-resolve', '/demo/events/{event_id}/versions/{version}'):
             application.router.routes.append(route)
     application.include_router(preview_router(client))
     if console:
         from judgment_agent.runtime.business_console import console_routes
         from judgment_agent.runtime.event_queue import live_routes
-        for route in routes(None, token).routes:
+        for route in routes(connect, token).routes:
             if route.path == '/demo/event-library/query/{kind}':
                 application.router.routes.append(route)
+        from judgment_agent.runtime.flow_console import flow_routes
+        edit_key = secrets.token_hex(24)
+        application.state.console_key = edit_key
+        application.include_router(flow_routes(connect, client, edit_key, services=services))
         application.include_router(console_routes(client))
-        live, lifecycle = live_routes(client, connect, db_url())
+        live, lifecycle = live_routes(client, connect, db_url(), services=services)
         application.include_router(live)
         application.router.lifespan_context = lifecycle
 
     @application.get('/')
     def preview_home():
         html = page().body.decode('utf-8')
-        flags = 'data-preview="yes"' + (' data-console="yes"' if console else '')
+        flags = 'data-preview="yes"'
+        if console:
+            flags += f' data-console="{edit_key}"'
+            if callable(getattr(client,'debug_offer',None)):
+                flags += ' data-local-debug="yes"'
+            script = (ROOT.parents[1] / 'web' / 'console.js').read_text(encoding='utf-8')
+            html = html.replace('// CONSOLE_ENTRY', script)
         return HTMLResponse(html.replace('data-api="/api"', 'data-api="/api" ' + flags, 1))
     return application
 
@@ -174,7 +186,7 @@ async def configure(action: str, request: Request):
               WHERE tenant_id='demo' AND status='DRAFT' AND model_ref IS NULL AND
               (agent_id,version) IN (('market_analyst',2),('policy_analyst',1),('data_analyst',2),('technical_analyst',1))""").rowcount != 4:
                 raise HTTPException(409, '分析师草稿已变更，未覆盖')
-            if c.execute("""UPDATE public.agent SET enabled=true WHERE tenant_id='demo' AND category_id='玉米'
+            if c.execute("""UPDATE public.agent SET enabled=true WHERE tenant_id='demo' AND agent_type='ANALYST' AND category_id='玉米'
               AND id IN ('market_analyst','policy_analyst','data_analyst','technical_analyst')""").rowcount != 4:
                 raise HTTPException(409, '分析师清单不符')
         return {'status': 'enabled'}

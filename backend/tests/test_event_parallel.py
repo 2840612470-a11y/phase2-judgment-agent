@@ -16,6 +16,8 @@ def client():
     service = BusinessHttpClient('http://testserver', 'local')
     service.close()
     with TestClient(app, headers={'Authorization': 'Bearer local'}) as http:
+        from demo.event_apps import EVENT_SCOPE
+        service.preview_scope = EVENT_SCOPE
         service._client = http
         yield service
         assert service.write_requests == 0
@@ -24,6 +26,31 @@ def client():
 def frozen(client):
     return freeze_parallel(EventRequest(request_id=uuid4(), event_id='SAMPLE-CORN',
         flow_code='event-library', business_version='v1'), client)
+
+
+def test_local_archived_event_scope(client):
+    from judgment_agent.tools.business_http import BusinessHttpError
+    request = dict(request_id=str(uuid4()), flow_code='event-library', event_id='EVT-CORN-001',
+                   business_version='v1', scopes=[dict(module='event_library', stages=[
+                       'read','event_judge','graph_path','relevant','initial_judge','release',
+                       'release_route','approve','needs_human','stop'])])
+    # An archived event must never fall back to the legacy sample flow.
+    with pytest.raises(BusinessHttpError, match='409'):
+        client.batch_rules(request)
+    from demo.business_service.local_contract import local_rules
+    cfg = local_rules()
+    request.update(flow_code=cfg['flow_code'],
+                   scopes=[dict(module=cfg['module'], stages=list(cfg['stages']))])
+    rules = client.batch_rules(request)
+    assert rules['modules'][0]['execution_policy']['max_retries'] == 2
+    stages = {r['stage']:r for r in rules['modules'][0]['stages']}
+    assert set(stages) == set(request['scopes'][0]['stages'])
+    assert stages['event_judge']['agent_ref'] == {'id':'event_judge','version':1}
+    assert 'model_ref' not in stages['event']
+    assert stages['graph_path']['output_schema']['additionalProperties'] is False
+    request['scopes'][0]['stages'].append('unknown')
+    with pytest.raises(BusinessHttpError):
+        client.batch_rules(request)
 
 
 def test_batch(client):
@@ -89,6 +116,24 @@ def test_preview_api(client):
     data = res.json()
     assert data['预演'] and data['模拟去向'] == '进研判'
     assert data['步骤'][1]['记录']['预算']['模型实发'] == 0
+
+
+def test_contract_progress(client):
+    from judgment_agent.workflows.event_parallel import preview_contracts
+    from judgment_agent.workflows.event_parallel import run_preview
+    events = []
+    contracts = preview_contracts()
+    contracts['classify']['output'] = 'custom_result'
+    for row in contracts.values():
+        row['inputs'] = [x.replace('classification', 'custom_result') for x in row['inputs']]
+    result = asyncio.run(run_preview(frozen(client), client, contracts=contracts,
+        notify=lambda k,r: events.append((k,r['status']))))
+    assert events[0] == ('read','running') and events[-1] == ('route','completed')
+    rows = {s['编号']:s['记录'] for s in result['步骤']}
+    link = rows['initial_judge']['上游'][1]
+    assert link['结果名'] == 'custom_result' and link['内容'] == rows['event_judge']['output']
+    assert {x['接收节点'] for x in rows['event_judge']['下游']} == {'relevance','initial_judge','release'}
+    assert result['通过步数'] == 6
 
 
 def test_snapshot_guard(client):
